@@ -7,7 +7,7 @@
         <span class="brand">0RADI0</span>
         <div class="top-actions">
           <button class="pill" @click="isEco = !isEco">
-            {{ isEco ? 'FULL' : 'ÉCO' }}
+            {{ isEco ? "FULL" : "ÉCO" }}
           </button>
           <a class="pill" href="/admin">ADMIN</a>
         </div>
@@ -16,20 +16,22 @@
       <main class="center-stage">
         <p v-if="creneauLabel" class="creneau-banner">{{ creneauLabel }}</p>
 
-        <h1 class="track-title">{{ currentTrack?.titre || 'En attente de flux…' }}</h1>
-        <p class="track-artist">{{ currentTrack?.artiste || 'RADIO-ZERO' }}</p>
+        <h1 class="track-title">
+          {{ currentTrack?.titre || "En attente de flux…" }}
+        </h1>
+        <p class="track-artist">{{ currentTrack?.artiste || "RADIO-ZERO" }}</p>
 
         <div v-if="visibleTags.length" class="tags-row">
-          <span v-for="tag in visibleTags" :key="tag" class="tag-pill">{{ tag }}</span>
+          <span v-for="tag in visibleTags" :key="tag" class="tag-pill">{{
+            tag
+          }}</span>
         </div>
 
         <p class="credit-line">
           <template v-if="currentTrack?.propose_par">
             Proposé par {{ currentTrack.propose_par }}
           </template>
-          <template v-else>
-            « La radio influencée par qui l'écoute »
-          </template>
+          <template v-else> « La radio influencée par qui l'écoute » </template>
         </p>
 
         <button class="play-btn" @click="toggleAudio">
@@ -38,10 +40,18 @@
       </main>
 
       <footer v-if="!isEco" class="bottom-bar">
-        <button class="drawer-btn" @click="activeDrawer = activeDrawer === 'history' ? null : 'history'">
+        <button
+          class="drawer-btn"
+          @click="activeDrawer = activeDrawer === 'history' ? null : 'history'"
+        >
           HISTORIQUE
         </button>
-        <button class="drawer-btn" @click="activeDrawer = activeDrawer === 'influence' ? null : 'influence'">
+        <button
+          class="drawer-btn"
+          @click="
+            activeDrawer = activeDrawer === 'influence' ? null : 'influence'
+          "
+        >
           INFLUENCER · {{ countdownLabel }}
         </button>
       </footer>
@@ -88,124 +98,160 @@
         </div>
 
         <p class="projection">
-          Trajectoire estimée : {{ selectedTags.length ? selectedTags.join(', ') : (visibleTags.join(', ') || 'dérive libre') }}
+          Trajectoire estimée :
+          {{
+            selectedTags.length
+              ? selectedTags.join(", ")
+              : visibleTags.join(", ") || "dérive libre"
+          }}
           — {{ totalVotes }} vote(s)
         </p>
         <p v-if="voteFeedback" class="feedback">{{ voteFeedback }}</p>
       </section>
     </template>
 
-    <audio ref="audioEl" :src="streamUrl" preload="none" @playing="isConnecting = false; isPlaying = true" @pause="isPlaying = false" />
+    <audio
+      ref="audioEl"
+      :src="streamUrl"
+      preload="none"
+      @playing="
+        isConnecting = false;
+        isPlaying = true;
+      "
+      @pause="isPlaying = false"
+    />
   </div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import AdminConsole from './components/AdminConsole.vue'
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import AdminConsole from "./components/AdminConsole.vue";
 
-const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:8080/api/v1'
-const wsUrl = import.meta.env.VITE_WS_URL || 'ws://localhost:8080/ws'
-const streamUrl = import.meta.env.VITE_STREAM_URL || 'http://localhost:8000/live.opus'
+const apiBase = import.meta.env.VITE_API_URL || "http://localhost:8080/api/v1";
+const wsUrl = import.meta.env.VITE_WS_URL || "ws://localhost:8080/ws";
+const streamUrl =
+  import.meta.env.VITE_STREAM_URL ||
+  "`http://${window.location.hostname}:8000/live.opus`";
 
-const isAdminRoute = window.location.pathname.startsWith('/admin')
-const isEco = ref(false)
-const activeDrawer = ref(null)
+const isAdminRoute = window.location.pathname.startsWith("/admin");
+const isEco = ref(false);
+const activeDrawer = ref(null);
 
-const currentTrack = ref(null)
-const history = ref([])
-const creneauLabel = ref('')
+const currentTrack = ref(null);
+const history = ref([]);
+const creneauLabel = ref("");
 
-const audioEl = ref(null)
-const isPlaying = ref(false)
-const isConnecting = ref(false)
+const audioEl = ref(null);
+const isPlaying = ref(false);
+const isConnecting = ref(false);
 
-const voteEnergy = ref(3)
-const selectedTags = ref([])
-const totalVotes = ref(0)
-const voteFeedback = ref('')
-const countdownSec = ref(30)
+const voteEnergy = ref(3);
+const selectedTags = ref([]);
+const totalVotes = ref(0);
+const voteFeedback = ref("");
+const countdownSec = ref(30);
 
 const canonicalTags = [
-  'afro', 'jazz', 'fusion', 'rock', 'freestyle', 'rap', 'g-funk',
-  'hyperpop', 'reggae', 'funk', 'disco', 'pop', 'dnb', 'breakbeat',
-  'house', 'techno', 'sample', 'typebeat', 'acoustic', 'drumless', 'fouronthefloor',
-]
+  "afro",
+  "jazz",
+  "fusion",
+  "rock",
+  "freestyle",
+  "rap",
+  "g-funk",
+  "hyperpop",
+  "reggae",
+  "funk",
+  "disco",
+  "pop",
+  "dnb",
+  "breakbeat",
+  "house",
+  "techno",
+  "sample",
+  "typebeat",
+  "acoustic",
+  "drumless",
+  "fouronthefloor",
+];
 
 const visibleTags = computed(() => {
-  const raw = currentTrack.value?.tags
-  if (!raw) return []
+  const raw = currentTrack.value?.tags;
+  if (!raw) return [];
   return String(raw)
-    .split(',')
+    .split(",")
     .map((t) => t.trim())
     .filter(Boolean)
-    .slice(0, 3)
-})
+    .slice(0, 3);
+});
 
 const audioStatusLabel = computed(() => {
-  if (isConnecting.value) return 'Connexion…'
-  return isPlaying.value ? '⏸ PAUSE' : '▶ LECTURE'
-})
+  if (isConnecting.value) return "Connexion…";
+  return isPlaying.value ? "⏸ PAUSE" : "▶ LECTURE";
+});
 
-const countdownLabel = computed(() => `0:${String(countdownSec.value).padStart(2, '0')}`)
+const countdownLabel = computed(
+  () => `0:${String(countdownSec.value).padStart(2, "0")}`,
+);
 
-let ws = null
-let timer = null
-let voteDebounce = null
+let ws = null;
+let timer = null;
+let voteDebounce = null;
 
 function toggleAudio() {
-  if (!audioEl.value) return
+  if (!audioEl.value) return;
   if (isPlaying.value) {
-    audioEl.value.pause()
+    audioEl.value.pause();
   } else {
-    isConnecting.value = true
+    isConnecting.value = true;
     audioEl.value.play().catch(() => {
-      isConnecting.value = false
-    })
+      isConnecting.value = false;
+    });
   }
 }
 
 function toggleTag(tag) {
-  const idx = selectedTags.value.indexOf(tag)
+  const idx = selectedTags.value.indexOf(tag);
   if (idx >= 0) {
-    selectedTags.value.splice(idx, 1)
+    selectedTags.value.splice(idx, 1);
   } else if (selectedTags.value.length < 3) {
-    selectedTags.value.push(tag)
+    selectedTags.value.push(tag);
   }
-  scheduleVote()
+  scheduleVote();
 }
 
 function scheduleVote() {
-  clearTimeout(voteDebounce)
-  voteDebounce = setTimeout(sendVote, 300)
+  clearTimeout(voteDebounce);
+  voteDebounce = setTimeout(sendVote, 300);
 }
 
 async function sendVote() {
   try {
     const res = await fetch(`${apiBase}/votes`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         energie: voteEnergy.value,
         tags: selectedTags.value,
       }),
-    })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const data = await res.json()
-    totalVotes.value = data.total_votes ?? 0
-    voteFeedback.value = `Vote pris en compte (énergie moy. ${data.target_energy})`
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    totalVotes.value = data.total_votes ?? 0;
+    voteFeedback.value = `Vote pris en compte (énergie moy. ${data.target_energy})`;
   } catch (err) {
-    voteFeedback.value = `Erreur vote : ${err.message}`
+    voteFeedback.value = `Erreur vote : ${err.message}`;
   }
 }
 
 async function fetchNowPlaying() {
   try {
-    const res = await fetch(`${apiBase}/now-playing`)
-    if (!res.ok) return
-    const data = await res.json()
-    currentTrack.value = data.current || data.track || null
-    history.value = data.history || data.previous || []
+    const res = await fetch(`${apiBase}/now-playing`);
+    if (!res.ok) return;
+    const data = await res.json();
+    currentTrack.value = data.current || data.track || null;
+    history.value = data.history || data.previous || [];
   } catch {
     // silence
   }
@@ -213,40 +259,40 @@ async function fetchNowPlaying() {
 
 function connectWs() {
   try {
-    ws = new WebSocket(wsUrl)
+    ws = new WebSocket(wsUrl);
     ws.onmessage = (event) => {
       try {
-        const msg = JSON.parse(event.data)
+        const msg = JSON.parse(event.data);
         if (msg.current || msg.track) {
-          currentTrack.value = msg.current || msg.track
-          countdownSec.value = 30
+          currentTrack.value = msg.current || msg.track;
+          countdownSec.value = 30;
         }
         if (msg.history || msg.previous) {
-          history.value = msg.history || msg.previous
+          history.value = msg.history || msg.previous;
         }
       } catch {
         // silence
       }
-    }
+    };
   } catch {
     // silence
   }
 }
 
 onMounted(() => {
-  if (isAdminRoute) return
-  fetchNowPlaying()
-  connectWs()
+  if (isAdminRoute) return;
+  fetchNowPlaying();
+  connectWs();
   timer = setInterval(() => {
-    countdownSec.value = countdownSec.value > 0 ? countdownSec.value - 1 : 30
-  }, 1000)
-})
+    countdownSec.value = countdownSec.value > 0 ? countdownSec.value - 1 : 30;
+  }, 1000);
+});
 
 onBeforeUnmount(() => {
-  clearInterval(timer)
-  clearTimeout(voteDebounce)
-  if (ws) ws.close()
-})
+  clearInterval(timer);
+  clearTimeout(voteDebounce);
+  if (ws) ws.close();
+});
 </script>
 
 <style scoped>
@@ -257,11 +303,15 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   background: #0d0d0f;
   color: #f4f4f5;
-  font-family: system-ui, -apple-system, sans-serif;
+  font-family:
+    system-ui,
+    -apple-system,
+    sans-serif;
   padding: 1rem 1.25rem;
   box-sizing: border-box;
 }
-.top-bar, .bottom-bar {
+.top-bar,
+.bottom-bar {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -275,7 +325,10 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 0.5rem;
 }
-.pill, .drawer-btn, .play-btn, .cloud-tag {
+.pill,
+.drawer-btn,
+.play-btn,
+.cloud-tag {
   border: 1px solid #3f3f46;
   background: #18181b;
   color: #f4f4f5;

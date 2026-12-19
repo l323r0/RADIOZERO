@@ -131,7 +131,7 @@ const apiBase = import.meta.env.VITE_API_URL || "http://localhost:8080/api/v1";
 const wsUrl = import.meta.env.VITE_WS_URL || "ws://localhost:8080/ws";
 const streamUrl =
   import.meta.env.VITE_STREAM_URL ||
-  "`http://${window.location.hostname}:8000/live.opus`";
+  `http://${window.location.hostname}:8000/live.opus`;
 
 const isAdminRoute = window.location.pathname.startsWith("/admin");
 const isEco = ref(false);

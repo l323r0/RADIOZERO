@@ -1,0 +1,15 @@
+{
+  "excludeFromAgentIndexing": [
+    "**/node_modules/**",
+    "**/.venv/**",
+    "**/dist/**",
+    "**/.git/**",
+    "**/packet_captures/**"
+  ],
+  "agentRulesConfig": {
+    "systemPromptRules": [
+      ".agent/rules/global.md",
+      ".agent/rules/architecture.md"
+    ]
+  }
+}

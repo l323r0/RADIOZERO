@@ -1,0 +1,11 @@
+click>=8.1.7
+mutagen>=1.47.0
+ffmpeg-normalize>=1.27.7
+psycopg2-binary>=2.9.9
+python-dotenv>=1.0.1
+rich>=13.7.1
+yt-dlp>=2024.1.0
+# Outils optionnels d'analyse BPM (installer selon votre plateforme) :
+# aubio>=0.4.9
+# essentia>=2.1b6.dev1110
+

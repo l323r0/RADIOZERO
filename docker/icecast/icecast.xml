@@ -1,0 +1,59 @@
+<icecast>
+    <location>Radio VPS</location>
+    <admin>admin@localhost</admin>
+
+    <limits>
+        <clients>2000</clients>
+        <sources>5</sources>
+        <queue-size>524288</queue-size>
+        <client-timeout>30</client-timeout>
+        <header-timeout>15</header-timeout>
+        <source-timeout>10</source-timeout>
+        <burst-size>65535</burst-size>
+    </limits>
+
+    <authentication>
+        <source-password>hackme_source</source-password>
+        <relay-password>hackme_relay</relay-password>
+        <admin-user>admin</admin-user>
+        <admin-password>hackme_admin</admin-password>
+    </authentication>
+
+    <hostname>icecast</hostname>
+
+    <listen-socket>
+        <port>8000</port>
+    </listen-socket>
+
+    <!-- Point de montage Opus optimisé faible latence -->
+    <mount type="normal">
+        <mount-name>/live.opus</mount-name>
+        <type>audio/ogg; codecs=opus</type>
+        <charset>UTF-8</charset>
+        <burst-size>32768</burst-size>
+        <fallback-mount>/fallback.opus</fallback-mount>
+        <fallback-override>1</fallback-override>
+    </mount>
+
+    <fileserve>1</fileserve>
+
+    <paths>
+        <basedir>/usr/share/icecast</basedir>
+        <logdir>/var/log/icecast</logdir>
+        <webroot>/usr/share/icecast/web</webroot>
+        <adminroot>/usr/share/icecast/admin</adminroot>
+        <alias source="/" destination="/status.xsl"/>
+    </paths>
+
+    <logging>
+        <accesslog>access.log</accesslog>
+        <errorlog>error.log</errorlog>
+        <loglevel>3</loglevel>
+        <logsize>10000</logsize>
+    </logging>
+
+    <security>
+        <chroot>0</chroot>
+    </security>
+</icecast>
+

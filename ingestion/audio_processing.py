@@ -1,0 +1,440 @@
+"""
+Module de traitement et standardisation audio pour le pipeline d'ingestion.
+Gère :
+- Le downmixing stéréo et rééchantillonnage à 44.1 kHz
+- La suppression des silences en début/fin (< -50dB) via FFmpeg
+- La normalisation sonore EBU R128 (-23 LUFS, True Peak -1 dBTP)
+- L'extraction des tags ID3 (mutagen) et le calcul du BPM (aubio / essentia)
+- Le calcul de la clé harmonique (essentia / librosa) + conversion Camelot Wheel
+- La mise en quarantaine des fichiers corrompus
+"""
+import hashlib
+import os
+import shutil
+import subprocess
+from datetime import datetime
+from typing import Dict, Optional, Tuple
+try:
+    import mutagen
+    from mutagen.easyid3 import EasyID3
+    from mutagen.flac import FLAC
+    from mutagen.mp3 import MP3
+    HAS_MUTAGEN = True
+except ImportError:
+    mutagen = None
+    HAS_MUTAGEN = False
+
+
+def sanitize_filename(name: str) -> str:
+    """Nettoie une chaîne pour en faire un nom de fichier ASCII sécurisé sans accents."""
+    import re
+    import unicodedata
+    # Suppression des accents (NFKD)
+    normalized = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
+    # Suppression des caractères spéciaux
+    cleaned = re.sub(r"[^\w\s-]", "", normalized)
+    return re.sub(r"[-\s]+", "_", cleaned).strip("-_").lower()
+
+
+def run_command(cmd: list) -> Tuple[bool, str]:
+    """Exécute une commande système via subprocess."""
+    try:
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
+        return True, res.stdout
+    except subprocess.CalledProcessError as e:
+        return False, e.stderr
+    except FileNotFoundError:
+        return False, f"Binaire introuvable: {cmd[0]}"
+
+
+def safe_move(src: str, dst: str) -> str:
+    """
+    Déplace un fichier de façon fiable même entre systèmes de fichiers hétérogènes
+    (ex. ext4 WSL -> NTFS/exFAT drvfs) sans échouer sur copystat/chmod.
+    """
+    os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
+    try:
+        os.replace(src, dst)
+    except OSError:
+        shutil.copyfile(src, dst)
+        os.remove(src)
+    return dst
+
+
+def _move_with_log(file_path: str, target_dir: str, log_filename: str, reason: str) -> str:
+    """Déplace un fichier vers un dossier dédié (quarantaine/doublons) et journalise l'incident."""
+    os.makedirs(target_dir, exist_ok=True)
+    basename = os.path.basename(file_path)
+    dest_path = os.path.join(target_dir, basename)
+
+    if os.path.exists(dest_path):
+        name, ext = os.path.splitext(basename)
+        dest_path = os.path.join(target_dir, f"{name}_{int(datetime.utcnow().timestamp())}{ext}")
+
+    safe_move(file_path, dest_path)
+
+    log_file = os.path.join(target_dir, log_filename)
+    with open(log_file, "a", encoding="utf-8") as f:
+        f.write(f"[{datetime.utcnow().isoformat()}] {basename} -> {reason}\n")
+
+    return dest_path
+
+
+def move_to_quarantine(file_path: str, quarantine_dir: str, reason: str) -> str:
+    """Déplace un fichier corrompu ou illisible vers le dossier de quarantaine."""
+    return _move_with_log(file_path, quarantine_dir, "quarantine_log.txt", reason)
+
+
+def move_to_duplicates(file_path: str, duplicates_dir: str, reason: str) -> str:
+    """Déplace un fichier doublon vers le dossier dédié aux doublons."""
+    return _move_with_log(file_path, duplicates_dir, "duplicates_log.txt", reason)
+
+
+def compute_audio_hash(file_path: str) -> Optional[str]:
+    """
+    Calcule l'empreinte SHA-256 du flux audio décodé (PCM s16le 44.1 kHz stéréo),
+    indépendamment des tags ID3 ou du nom de fichier.
+    Retourne None si FFmpeg échoue ou si le flux est vide.
+    """
+    if not os.path.exists(file_path):
+        return None
+
+    cmd = [
+        "ffmpeg", "-v", "error", "-i", file_path,
+        "-map", "0:a", "-f", "s16le", "-ac", "2", "-ar", "44100", "-",
+    ]
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except (FileNotFoundError, OSError):
+        return None
+
+    hasher = hashlib.sha256()
+    total_bytes = 0
+    assert proc.stdout is not None
+    while True:
+        chunk = proc.stdout.read(65536)
+        if not chunk:
+            break
+        hasher.update(chunk)
+        total_bytes += len(chunk)
+
+    _, _ = proc.communicate()
+    if proc.returncode != 0 or total_bytes == 0:
+        return None
+    return hasher.hexdigest()
+
+
+def standardize_audio(input_path: str, temp_dir: str) -> Tuple[bool, Optional[str], Optional[str]]:
+    """
+    Standardise le fichier audio en une seule passe FFmpeg :
+    1. Suppression des silences début/fin (< -50 dB).
+    2. Normalisation EBU R128 (-23 LUFS, True Peak -1 dBTP).
+    3. Rééchantillonnage 44.1 kHz, Downmixing Stéréo (2 canaux).
+    Retourne (succès, chemin_normalisé, message_erreur).
+    """
+    os.makedirs(temp_dir, exist_ok=True)
+    filename = os.path.basename(input_path)
+    name, ext = os.path.splitext(filename)
+    output_ext = ext.lower() if ext.lower() in [".mp3", ".flac"] else ".mp3"
+    normalized_path = os.path.join(temp_dir, f"{name}_norm{output_ext}")
+
+    # Filtre combiné : suppression des silences (< -50 dB) + normalisation EBU R128
+    combined_filter = (
+        "silenceremove=start_periods=1:start_duration=0.1:start_threshold=-50dB:detection=peak,"
+        "areverse,"
+        "silenceremove=start_periods=1:start_duration=0.1:start_threshold=-50dB:detection=peak,"
+        "areverse,"
+        "loudnorm=I=-23:TP=-1:LRA=7"
+    )
+
+    cmd = [
+        "ffmpeg", "-y", "-i", input_path,
+        "-af", combined_filter,
+        "-ar", "44100",
+        "-ac", "2",
+    ]
+    if output_ext == ".mp3":
+        cmd.extend(["-c:a", "libmp3lame", "-b:a", "320k"])
+    else:
+        cmd.extend(["-c:a", "flac"])
+    cmd.append(normalized_path)
+
+    success, err = run_command(cmd)
+    if not success:
+        return False, None, f"Erreur lors de la standardisation/normalisation FFmpeg : {err}"
+
+    return True, normalized_path, None
+
+
+def extract_metadata(file_path: str) -> dict:
+    """
+    Extrait les tags audio (titre, artiste, année, bpm, genre) et la durée via mutagen.
+    Utilise l'interface normalisée easy=True qui unifie MP3, FLAC, OGG et MP4.
+    """
+    meta = {
+        "titre": "Inconnu",
+        "artiste": "Inconnu",
+        "annee": None,
+        "duration": 0.0,
+        "existing_bpm": None,
+        "existing_genre": None,
+    }
+
+    if not HAS_MUTAGEN:
+        meta["titre"] = os.path.splitext(os.path.basename(file_path))[0]
+        return meta
+
+    try:
+        audio = mutagen.File(file_path, easy=True)
+        if audio is not None:
+            if hasattr(audio, "info") and hasattr(audio.info, "length"):
+                meta["duration"] = round(float(audio.info.length), 2)
+
+            # Lecture unifiée des métadonnées (EasyID3 / Vorbis / MP4)
+            if audio.get("title"):
+                meta["titre"] = str(audio["title"][0])
+            if audio.get("artist"):
+                meta["artiste"] = str(audio["artist"][0])
+            if audio.get("genre"):
+                meta["existing_genre"] = str(audio["genre"][0])
+
+            # Extraction de l'année (ex: '2024' ou '2024-05-12')
+            date_val = str(audio.get("date", [""])[0]).strip()
+            if date_val[:4].isdigit():
+                meta["annee"] = int(date_val[:4])
+
+            # Extraction du BPM existant
+            bpm_val = str(audio.get("bpm", [""])[0]).strip()
+            if bpm_val:
+                try:
+                    meta["existing_bpm"] = float(bpm_val)
+                except ValueError:
+                    pass
+
+    except Exception as e:
+        print(f"[Avertissement] Erreur d'analyse des tags mutagen : {e}")
+
+    # Fallback si aucun titre n'est trouvé dans les tags
+    if meta["titre"] == "Inconnu":
+        meta["titre"] = os.path.splitext(os.path.basename(file_path))[0]
+
+    return meta
+
+
+# ==============================================================================
+# CLÉ HARMONIQUE — TABLE CAMELOT WHEEL (source de vérité, pure Python)
+# ==============================================================================
+
+# Mapping note_standardisée (key essentia/librosa) → code Camelot
+# Majeur = suffixe B, Mineur = suffixe A
+# Les enharmonies (Gb=F#, Db=C#, Ab=G#, Bb=A#) sont toutes couvertes.
+_CAMELOT_TABLE: Dict[str, str] = {
+    # --- Majeur (B) ---
+    "C major":   "8B",  "G major":   "9B",  "D major":  "10B",
+    "A major":  "11B",  "E major":  "12B",  "B major":   "1B",
+    "F# major":  "2B",  "Gb major":  "2B",  "C# major":  "3B",
+    "Db major":  "3B",  "Ab major":  "4B",  "G# major":  "4B",
+    "Eb major":  "5B",  "D# major":  "5B",  "Bb major":  "6B",
+    "A# major":  "6B",  "F major":   "7B",
+    # --- Mineur (A) ---
+    "A minor":   "8A",  "E minor":   "9A",  "B minor":  "10A",
+    "F# minor": "11A",  "Gb minor": "11A",  "C# minor": "12A",
+    "Db minor": "12A",  "Ab minor":  "1A",  "G# minor":  "1A",
+    "Eb minor":  "2A",  "D# minor":  "2A",  "Bb minor":  "3A",
+    "A# minor":  "3A",  "F minor":   "4A",  "C minor":   "5A",
+    "G minor":   "6A",  "D minor":   "7A",
+}
+
+# Profils de Krumhansl-Schmuckler (corrélation chroma → clé musicale)
+# Référence: Krumhansl, C.L. (1990). Cognitive Foundations of Musical Pitch.
+_KS_MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
+_KS_MINOR = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
+_NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+
+
+def _note_to_camelot(key_note: str) -> Optional[str]:
+    """Convertit une clé normalisée (ex: 'A minor') en code Camelot Wheel (ex: '8A').
+    Retourne None si la clé n'est pas dans la table de référence.
+    """
+    return _CAMELOT_TABLE.get(key_note)
+
+
+def _ks_detect_key(chroma_mean) -> str:
+    """
+    Algorithme de Krumhansl-Schmuckler : corrèle un vecteur chroma moyen
+    avec les 24 profils de clés (12 majeur + 12 mineur) et retourne la clé
+    ayant la corrélation maximale.
+
+    Args:
+        chroma_mean: Itérable de 12 valeurs (énergie par demi-ton, C=0 … B=11).
+    Returns:
+        Chaîne normalisée ex: "A minor", "C major".
+    """
+    import numpy as np
+
+    chroma = np.array(chroma_mean, dtype=float)
+
+    best_key = "C major"
+    best_corr = -999.0
+
+    for shift in range(12):
+        # Rotation du profil pour tester chaque tonique
+        maj_profile = np.roll(_KS_MAJOR, shift)
+        min_profile = np.roll(_KS_MINOR, shift)
+
+        # Coefficient de corrélation de Pearson
+        corr_maj = float(np.corrcoef(chroma, maj_profile)[0, 1])
+        corr_min = float(np.corrcoef(chroma, min_profile)[0, 1])
+
+        note = _NOTE_NAMES[shift]
+        if corr_maj > best_corr:
+            best_corr = corr_maj
+            best_key = f"{note} major"
+        if corr_min > best_corr:
+            best_corr = corr_min
+            best_key = f"{note} minor"
+
+    return best_key
+
+
+def calculate_key(file_path: str) -> Optional[Dict[str, str]]:
+    """
+    Calcule la clé harmonique d'un fichier audio et retourne le code Camelot Wheel.
+
+    Stratégie de détection (par ordre de priorité) :
+      1. essentia.KeyExtractor (Linux/prod) — précision élevée
+      2. librosa + Krumhansl-Schmuckler (cross-platform) — bonne précision
+      3. None si aucune bibliothèque disponible (non bloquant)
+
+    Returns:
+        Dict {"key_note": "A minor", "camelot": "8A"} ou None.
+    """
+    key_note: Optional[str] = None
+
+    # 1. Essentia (Linux / prod)
+    try:
+        import essentia.standard as es
+        loader = es.MonoLoader(filename=file_path, sampleRate=44100)
+        audio = loader()
+        key_extractor = es.KeyExtractor()
+        key, scale, _strength = key_extractor(audio)
+        # essentia retourne ("A", "minor") séparément
+        key_note = f"{key} {scale}"
+    except ImportError:
+        pass
+    except Exception:
+        pass
+
+    # 2. librosa + Krumhansl-Schmuckler (Windows / macOS)
+    if key_note is None:
+        try:
+            import librosa
+            import numpy as np
+
+            # Chargement mono, durée limitée à 90s pour la performance
+            y, sr = librosa.load(file_path, sr=22050, mono=True, duration=90.0)
+
+            # Chromagramme CQT (meilleure résolution pour la tonalité)
+            chroma = librosa.feature.chroma_cqt(y=y, sr=sr, bins_per_octave=36)
+            chroma_mean = chroma.mean(axis=1)   # Vecteur de 12 valeurs
+
+            key_note = _ks_detect_key(chroma_mean)
+        except ImportError:
+            pass
+        except Exception:
+            pass
+
+    if key_note is None:
+        return None
+
+    # Normalisation de la casse (essentia peut renvoyer "major"/"minor" en minuscule)
+    # Forme attendue : "Note Scale" ex: "A minor", "C major"
+    parts = key_note.strip().split()
+    if len(parts) == 2:
+        key_note = f"{parts[0].capitalize()} {parts[1].lower()}"
+
+    camelot = _note_to_camelot(key_note)
+    if camelot is None:
+        # Clé reconnue mais hors table (ne devrait pas arriver)
+        return {"key_note": key_note, "camelot": "?"}
+
+    return {"key_note": key_note, "camelot": camelot}
+
+
+def calculate_bpm(file_path: str, fallback_bpm: Optional[float] = None) -> float:
+    """
+    Calcule le BPM exact via essentia ou aubio.
+    Fallback sur les tags existants ou une valeur par défaut en cas d'absence.
+    """
+    # 1. Tentative avec aubio
+    try:
+        import aubio
+        samplerate = 44100
+        win_s = 512
+        hop_s = 512
+
+        s = aubio.source(file_path, samplerate, hop_s)
+        samplerate = s.samplerate
+        o = aubio.tempo("default", win_s, hop_s, samplerate)
+
+        # Liste des positions de temps
+        beats = []
+        total_frames = 0
+        while True:
+            samples, read = s()
+            is_beat = o(samples)
+            if is_beat:
+                this_beat = o.get_last_s()
+                beats.append(this_beat)
+            total_frames += read
+            if read < hop_s:
+                break
+
+        bpm = o.get_bpm()
+        if bpm and bpm > 40 and bpm < 250:
+            return round(float(bpm), 1)
+    except ImportError:
+        pass
+    except Exception:
+        pass
+
+    # 2. Tentative avec essentia
+    try:
+        import essentia.standard as es
+        loader = es.MonoLoader(filename=file_path)
+        audio = loader()
+        rhythm_extractor = es.RhythmExtractor2013(method="multifeature")
+        bpm, _, _, _, _ = rhythm_extractor(audio)
+        if bpm and bpm > 40 and bpm < 250:
+            return round(float(bpm), 1)
+    except ImportError:
+        pass
+    except Exception:
+        pass
+
+    # 3. Fallback sur le tag ID3 existant si valide
+    if fallback_bpm and fallback_bpm > 40 and fallback_bpm < 250:
+        return round(float(fallback_bpm), 1)
+
+    # 4. Fallback par défaut (120.0 BPM)
+    return 120.0
+
+
+def calculate_danceability(file_path: str) -> Optional[float]:
+    """
+    Calcule un score objectif de dansabilité (0.0 à 1.0) via essentia.standard.Danceability.
+    Retourne None si essentia est absent ou si l'analyse échoue.
+    """
+    if not os.path.exists(file_path):
+        return None
+
+    try:
+        import essentia.standard as es
+        loader = es.MonoLoader(filename=file_path, sampleRate=44100)
+        audio = loader()
+        danceability_val, _ = es.Danceability()(audio)
+        return round(min(1.0, max(0.0, float(danceability_val) / 3.0)), 2)
+    except ImportError:
+        return None
+    except Exception:
+        return None

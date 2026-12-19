@@ -1,0 +1,198 @@
+# ==============================================================================
+# PROJET RADIO - ORCHESTRATION DOCKER MULTI-CONTENEURS (LOT 0)
+# ==============================================================================
+# Isolation réseau stricte via 'radio-network' :
+# - postgres & redis : strictement isolés (aucun port exposé vers l'hôte)
+# - backend : expose 8080 (REST API / WebSockets)
+# - icecast : expose 8000 (Flux audio Opus Webradio)
+# - liquidsoap : expose 8005 (Entrée Harbor live sécurisée)
+# ==============================================================================
+
+networks:
+  radio-network:
+    driver: bridge
+    name: radio-network
+
+volumes:
+  postgres_data:
+    name: radio_postgres_data
+  redis_data:
+    name: radio_redis_data
+
+services:
+  # ----------------------------------------------------------------------------
+  # 1. BASE DE DONNÉES RELATIONNELLE (POSTGRESQL 16)
+  # ----------------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: radio-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-radio_db}
+      POSTGRES_USER: ${POSTGRES_USER:-radio_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_this_secret_postgres_password}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    networks:
+      - radio-network
+    # Aucun port exposé vers l'hôte (isolation stricte)
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-radio_user} -d ${POSTGRES_DB:-radio_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ----------------------------------------------------------------------------
+  # 2. TAMPON HAUTE PERFORMANCE & CACHE (REDIS 7)
+  # ----------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: radio-redis
+    restart: unless-stopped
+    command: >
+      sh -c 'if [ -n "$$REDIS_PASSWORD" ]; then
+        redis-server --requirepass "$$REDIS_PASSWORD" --save 60 1 --loglevel warning;
+      else
+        redis-server --save 60 1 --loglevel warning;
+      fi'
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    volumes:
+      - redis_data:/data
+    networks:
+      - radio-network
+    # Aucun port exposé vers l'hôte (isolation stricte)
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ----------------------------------------------------------------------------
+  # 3. DIFFUSEUR DE FLUX WEB (ICECAST 2)
+  # ----------------------------------------------------------------------------
+  icecast:
+    build:
+      context: ./docker/icecast
+      dockerfile: Dockerfile
+    container_name: radio-icecast
+    restart: unless-stopped
+    volumes:
+      - ./docker/icecast/icecast.xml:/etc/icecast2/icecast.xml:ro
+    ports:
+      - "${ICECAST_PORT:-8000}:8000"
+    networks:
+      - radio-network
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8000/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # ----------------------------------------------------------------------------
+  # 4. CERVEAU / API ASYNCHRONE (FASTAPI)
+  # ----------------------------------------------------------------------------
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: radio-backend
+    restart: unless-stopped
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8080
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      MEDIA_ROOT: /media
+    volumes:
+      - ./media:/media:ro
+      - ./backend/app:/app/app:ro
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
+    networks:
+      - radio-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # ----------------------------------------------------------------------------
+  # 5. MOTEUR D'AUTOMATION & ROUTAGE LIVE (LIQUIDSOAP)
+  # ----------------------------------------------------------------------------
+  liquidsoap:
+    build:
+      context: ./docker/liquidsoap
+      dockerfile: Dockerfile
+    container_name: radio-liquidsoap
+    restart: unless-stopped
+    command: /etc/liquidsoap/radio.liq
+    depends_on:
+      - icecast
+      - backend
+    env_file:
+      - .env
+    environment:
+      BACKEND_URL: http://backend:8080
+      ICECAST_HOST: icecast
+      ICECAST_PORT: 8000
+      LIQUIDSOAP_HARBOR_PORT: 8005
+    volumes:
+      - ./docker/liquidsoap:/etc/liquidsoap:ro
+      - ./media:/media:ro
+    ports:
+      # Seul le port Harbor (Direct DJ) est ouvert vers l'extérieur
+      - "${LIQUIDSOAP_HARBOR_PORT:-8005}:8005"
+    networks:
+      - radio-network
+
+  # ----------------------------------------------------------------------------
+  # 6. PIPELINE VIDÉO ESCLAVE YOUTUBE (FFMPEG)
+  # ----------------------------------------------------------------------------
+  ffmpeg-stream:
+    build:
+      context: ./docker/ffmpeg
+      dockerfile: Dockerfile
+    container_name: radio-ffmpeg-stream
+    restart: unless-stopped
+    depends_on:
+      - icecast
+      - liquidsoap
+    environment:
+      ICECAST_HOST: icecast
+      ICECAST_PORT: 8000
+      ICECAST_MOUNT: ${ICECAST_MOUNT:-/live.opus}
+      YOUTUBE_RTMP_URL: ${YOUTUBE_RTMP_URL:-rtmp://a.rtmp.youtube.com/live2}
+      YOUTUBE_STREAM_KEY: ${YOUTUBE_STREAM_KEY:-}
+      MEDIA_ROOT: /media
+    volumes:
+      - ./media:/media:ro
+    networks:
+      - radio-network
+
+  # ----------------------------------------------------------------------------
+  # 7. INTERFACE WEB MINIMALE (VUE 3 + NGINX)
+  # ----------------------------------------------------------------------------
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: radio-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+      - icecast
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    networks:
+      - radio-network
+

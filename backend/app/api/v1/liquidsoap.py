@@ -93,19 +93,6 @@ async def get_next_track(
             )
             return f"{emergency_path}\n"
 
-        # 3. Synchronisation clé Redis de la piste en cours
-        try:
-            await redis.set("current_track_id", str(selected_track.id))
-        except Exception as redis_err:
-            logger.warning(f"[Liquidsoap API] Erreur lors de la mise à jour Redis : {redis_err}")
-
-        # 4. Diffusion temps réel vers les clients WebSocket (UI minimale)
-        try:
-            now_playing = await get_now_playing_data(session)
-            await manager.broadcast({"event": "now_playing", **now_playing})
-        except Exception as ws_err:
-            logger.warning(f"[Liquidsoap API] Erreur lors du broadcast WebSocket : {ws_err}")
-
         logger.info(
             f"[Liquidsoap API] Piste sélectionnée (Arc X=3) : ID={selected_track.id} | Titre='{selected_track.titre}' "
             f"| Chemin='{selected_track.path}' | Score={arc_res.score if arc_res else 0.0} "
@@ -116,3 +103,39 @@ async def get_next_track(
     except Exception as e:
         logger.error(f"[Liquidsoap API] Erreur critique lors de la sélection de la piste : {e}", exc_info=True)
         return f"{emergency_path}\n"
+
+
+from pydantic import BaseModel
+from app.models.track import Track  # à ajouter avec PlayHistory en haut
+
+
+class TrackStartedPayload(BaseModel):
+    path: str
+
+
+@router.post("/started")
+async def track_started(
+    payload: TrackStartedPayload,
+    x_api_token: str | None = Header(None),
+    session: AsyncSession = Depends(get_db_session),
+    redis: aioredis.Redis = Depends(get_redis),
+):
+    if settings.LIQUIDSOAP_API_TOKEN and x_api_token != settings.LIQUIDSOAP_API_TOKEN:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token d'authentification Liquidsoap invalide.",
+        )
+
+    res = await session.execute(select(Track).where(Track.path == payload.path).limit(1))
+    track = res.scalars().first()
+    if not track:
+        return {"ok": False, "reason": "track_not_found"}
+
+    # 1. Consolide les votes de la piste sortante
+    await _consolidate_outgoing_votes(session, redis)
+    # 2. Met à jour la piste réellement en cours
+    await redis.set("current_track_id", str(track.id))
+    # 3. Notifie l'UI WebSocket
+    now_playing = await get_now_playing_data(session)
+    await manager.broadcast({"event": "now_playing", **now_playing})
+    return {"ok": True, "track_id": track.id, "titre": track.titre}

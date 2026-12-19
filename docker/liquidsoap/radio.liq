@@ -58,6 +58,29 @@ end
 # Source dynamique : prépare et charge la piste ~30s avant la fin (T-30)
 automation_source = request.dynamic(get_next_track)
 
+def notify_track_started(m) =
+  path = m["filename"]
+  if path != "" then
+    thread.run(fun () -> begin
+      try
+        ignore(http.post(
+          backend_url ^ "/api/v1/liquidsoap/started",
+          headers=[
+            ("Content-Type", "application/json"),
+            ("X-API-Token", api_token)
+          ],
+          data=json.stringify({ path = path }),
+          timeout=3.0
+        ))
+      catch err do
+        log("Erreur notify_track_started: #{err}")
+      end
+    end)
+  end
+end
+
+automation_source.on_track(notify_track_started)
+
 # ------------------------------------------------------------------------------
 # 2. ENTRÉE HARBOR (LIVE DJ / DIRECT)
 # ------------------------------------------------------------------------------

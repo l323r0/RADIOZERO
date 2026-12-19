@@ -11,7 +11,7 @@ from app.api.v1.websockets import manager
 from app.core.config import settings
 from app.core.database import get_db_session, get_redis
 from app.models.track import PlayHistory
-from app.services.scoring import select_next_track_v1
+from app.services.scoring import select_next_track_arc
 
 logger = logging.getLogger("radio.api.liquidsoap")
 
@@ -82,8 +82,10 @@ async def get_next_track(
         # 2. Consolidation des votes Redis de la piste sortante dans play_history
         await _consolidate_outgoing_votes(session, redis)
 
-        # 3. Exécution du scoring V1
-        selected_track = await select_next_track_v1(session)
+        # 3. Exécution du moteur Arc X=3 (Prochain Son)
+        arc_selection = await select_next_track_arc(session)
+        selected_track = arc_selection[0] if arc_selection else None
+        arc_res = arc_selection[1] if arc_selection else None
 
         if not selected_track or not selected_track.path:
             logger.warning(
@@ -105,7 +107,9 @@ async def get_next_track(
             logger.warning(f"[Liquidsoap API] Erreur lors du broadcast WebSocket : {ws_err}")
 
         logger.info(
-            f"[Liquidsoap API] Piste sélectionnée : ID={selected_track.id} | Titre='{selected_track.titre}' | Chemin='{selected_track.path}'"
+            f"[Liquidsoap API] Piste sélectionnée (Arc X=3) : ID={selected_track.id} | Titre='{selected_track.titre}' "
+            f"| Chemin='{selected_track.path}' | Score={arc_res.score if arc_res else 0.0} "
+            f"| Fallback={arc_res.fallback_level if arc_res else 0} | HardCut={arc_res.hard_cut_fx if arc_res else False}"
         )
         return f"{selected_track.path}\n"
 

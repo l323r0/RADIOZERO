@@ -163,6 +163,8 @@ services:
       context: ./docker/ffmpeg
       dockerfile: Dockerfile
     container_name: radio-ffmpeg-stream
+    profiles:
+      - youtube
     restart: unless-stopped
     depends_on:
       - icecast

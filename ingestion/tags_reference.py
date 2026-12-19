@@ -1,41 +1,32 @@
 """
-Référentiel canonique des tags autorisés pour le projet RADIO.
-Source : Manifeste RADIO (genres et qualifiers).
+Référentiel canonique des 21 tags autorisés pour le projet RADIO-ZERO.
+Source : Manifeste RADIO (liste unique plate, sans sous-catégorie).
 Tous les tags sont stockés et comparés en minuscules.
 """
-from typing import Dict, List, Set
+from typing import List, Set
 
-CANONICAL_TAGS: Dict[str, List[str]] = {
-    "genres": [
-        "afro",
-        "jazz",
-        "fusion",
-        "hardrock",
-        "metal",
-        "rap",
-        "freestyle",
-        "g-funk",
-        "funk",
-        "disco",
-        "hyperpop",
-        "pop",
-        "reggae",
-        "lofi",
-        "house",
-        "techno",
-        "dnb",
-        "breakbeat",
-    ],
-    "qualifiers": [
-        "sample",
-        "acoustic",
-        "instrumental",
-        "fouronthefloor",
-    ],
-}
+CANONICAL_TAGS: List[str] = [
+    "afro",
+    "jazz",
+    "fusion",
+    "rock",
+    "freestyle",
+    "rap",
+    "g-funk",
+    "hyperpop",
+    "reggae",
+    "funk",
+    "disco",
+    "pop",
+    "dnb",
+    "breakbeat",
+    "house",
+    "techno",
+    "sample",
+    "typebeat",
+    "acoustic",
+    "drumless",
+    "fouronthefloor",
+]
 
-ALL_ALLOWED_TAGS: Set[str] = {
-    tag.strip().lower()
-    for category_tags in CANONICAL_TAGS.values()
-    for tag in category_tags
-}
+ALL_ALLOWED_TAGS: Set[str] = {tag.strip().lower() for tag in CANONICAL_TAGS}

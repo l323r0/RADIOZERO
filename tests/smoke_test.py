@@ -440,7 +440,7 @@ def test_ingestion_pipeline():
             check("Quarantine : raison dans le log", "Format invalide" in log_content)
 
     # 9c. Tags : validation positive et négative
-    valid_tags = ["techno", "fouronthefloor", "bass"]
+    valid_tags = ["techno", "fouronthefloor", "drumless"]
     invalid_check = [t for t in valid_tags if t not in ALL_ALLOWED_TAGS]
     check("Tags valides reconnus", len(invalid_check) == 0, f"Rejetés à tort : {invalid_check}")
 
@@ -479,12 +479,9 @@ def test_tags_coherence():
     check("ALL_ALLOWED_TAGS non vide", len(ALL_ALLOWED_TAGS) > 0,
           f"{len(ALL_ALLOWED_TAGS)} tags")
 
-    # Vérifier que ALL_ALLOWED_TAGS est l'union des catégories
-    expected = set()
-    for cat_tags in CANONICAL_TAGS.values():
-        for t in cat_tags:
-            expected.add(t.strip().lower())
-    check("ALL_ALLOWED_TAGS = union de CANONICAL_TAGS", ALL_ALLOWED_TAGS == expected)
+    # Vérifier que ALL_ALLOWED_TAGS correspond à la liste plate CANONICAL_TAGS
+    expected = {t.strip().lower() for t in CANONICAL_TAGS}
+    check("ALL_ALLOWED_TAGS = CANONICAL_TAGS (21 tags)", ALL_ALLOWED_TAGS == expected and len(ALL_ALLOWED_TAGS) == 21)
 
     # Cohérence avec init-db.sql
     sql_path = os.path.join(PROJECT_ROOT, "scripts", "init-db.sql")
@@ -494,8 +491,8 @@ def test_tags_coherence():
 
         # Extraire les tags insérés dans tags_ref
         sql_tags: Set[str] = set()
-        # Pattern: ('tag_name', 'category')
-        for match in re.finditer(r"\(\s*'([^']+)'\s*,\s*'(?:genre|qualifier)'\s*\)", sql_content):
+        # Pattern: ('tag_name', 'default')
+        for match in re.finditer(r"\(\s*'([^']+)'\s*,\s*'(?:default|genre|qualifier)'\s*\)", sql_content):
             sql_tags.add(match.group(1).strip().lower())
 
         missing_in_sql = ALL_ALLOWED_TAGS - sql_tags
@@ -522,7 +519,7 @@ def test_settings_config():
     s = Settings(
         POSTGRES_USER="u", POSTGRES_PASSWORD="p",
         POSTGRES_HOST="localhost", POSTGRES_PORT=5432, POSTGRES_DB="db",
-        REDIS_HOST="localhost", REDIS_PORT=6379,
+        REDIS_HOST="localhost", REDIS_PORT=6379, REDIS_PASSWORD="",
     )
 
     check("PROJECT_NAME par défaut",
@@ -621,6 +618,14 @@ def test_fastapi_routes():
             async def smembers(self, key):
                 return self.sets.get(key, set())
 
+            async def incr(self, key):
+                val = int(self.kv.get(key, 0)) + 1
+                self.kv[key] = str(val)
+                return val
+
+            async def expire(self, key, ttl):
+                return True
+
             def pipeline(self):
                 outer = self
 
@@ -636,8 +641,10 @@ def test_fastapi_routes():
 
                 return Pipe()
 
-        fake_req = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"))
-        vote_res = _run_async_pure(submit_vote(VoteInput(energie=4), fake_req, FakeRedis()))
+        from fastapi import Response
+        fake_req = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), cookies={})
+        fake_resp = Response()
+        vote_res = _run_async_pure(submit_vote(VoteInput(energie=4), fake_req, fake_resp, FakeRedis()))
         check("POST /api/v1/votes → track_id=42 & target_energy=4.0",
               vote_res.track_id == 42 and vote_res.target_energy == 4.0 and vote_res.total_votes == 1)
     except Exception as e:

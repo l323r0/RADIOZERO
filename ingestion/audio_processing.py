@@ -3,7 +3,7 @@ Module de traitement et standardisation audio pour le pipeline d'ingestion.
 Gère :
 - Le downmixing stéréo et rééchantillonnage à 44.1 kHz
 - La suppression des silences en début/fin (< -50dB) via FFmpeg
-- La normalisation sonore EBU R128 (-23 LUFS, True Peak -1 dBTP)
+- La normalisation sonore EBU R128 (-18 LUFS, True Peak -1.5 dBTP)
 - L'extraction des tags ID3 (mutagen) et le calcul du BPM (aubio / essentia)
 - Le calcul de la clé harmonique (essentia / librosa) + conversion Camelot Wheel
 - La mise en quarantaine des fichiers corrompus
@@ -128,7 +128,7 @@ def standardize_audio(input_path: str, temp_dir: str) -> Tuple[bool, Optional[st
     """
     Standardise le fichier audio en une seule passe FFmpeg :
     1. Suppression des silences début/fin (< -50 dB).
-    2. Normalisation EBU R128 (-23 LUFS, True Peak -1 dBTP).
+    2. Normalisation EBU R128 (-18 LUFS, True Peak -1.5 dBTP).
     3. Rééchantillonnage 44.1 kHz, Downmixing Stéréo (2 canaux).
     Retourne (succès, chemin_normalisé, message_erreur).
     """
@@ -144,7 +144,7 @@ def standardize_audio(input_path: str, temp_dir: str) -> Tuple[bool, Optional[st
         "areverse,"
         "silenceremove=start_periods=1:start_duration=0.1:start_threshold=-50dB:detection=peak,"
         "areverse,"
-        "loudnorm=I=-23:TP=-1:LRA=7"
+        "loudnorm=I=-18:TP=-1.5:LRA=7"
     )
 
     cmd = [
@@ -438,3 +438,164 @@ def calculate_danceability(file_path: str) -> Optional[float]:
         return None
     except Exception:
         return None
+
+
+def _measure_duration_sec(audio_array, sr: int = 44100) -> float:
+    return float(len(audio_array)) / float(sr) if sr > 0 else 0.0
+
+
+def extract_essentia_descriptors(file_path: str, bpm_hint: Optional[float] = None) -> Dict[str, object]:
+    """
+    Extrait les descripteurs Essentia globaux et de bordure (fenêtre 4 mesures)
+    pour un morceau musical (Lot 3).
+
+    Retourne un dictionnaire contenant des valeurs None/défaut si Essentia
+    n'est pas disponible dans l'environnement local.
+    """
+    result: Dict[str, object] = {
+        "beats_confidence": None,
+        "ticks": None,
+        "key_strength": None,
+        "dynamic_complexity": None,
+        "dissonance": None,
+        "rms_edge_in": None,
+        "rms_edge_out": None,
+        "onset_rate_in": None,
+        "onset_rate_out": None,
+        "centroid_in": None,
+        "centroid_out": None,
+        "outro_cue_sec": None,
+        "intro_calme": False,
+    }
+    if not os.path.exists(file_path):
+        return result
+
+    try:
+        import numpy as np
+        import essentia.standard as es
+    except ImportError:
+        return result
+
+    try:
+        sr = 44100
+        audio = es.MonoLoader(filename=file_path, sampleRate=sr)()
+        duration = _measure_duration_sec(audio, sr)
+        if duration <= 0:
+            return result
+
+        # 1. Rythme & ticks
+        bpm, ticks, beats_confidence, _, _ = es.RhythmExtractor2013(method="multifeature")(audio)
+        result["beats_confidence"] = round(float(beats_confidence), 4)
+        result["ticks"] = [round(float(t), 4) for t in ticks]
+
+        # 2. Clé (force)
+        _, _, key_strength = es.KeyExtractor()(audio)
+        result["key_strength"] = round(float(key_strength), 4)
+
+        # 3. Complexité dynamique & dissonance
+        dyn_complexity, _ = es.DynamicComplexity()(audio)
+        result["dynamic_complexity"] = round(float(dyn_complexity), 4)
+        spectrum_algo = es.Spectrum()
+        windowing = es.Windowing(type="hann")
+        spectral_peaks = es.SpectralPeaks()
+        dissonance_algo = es.Dissonance()
+        diss_vals = []
+        for frame in es.FrameGenerator(audio, frameSize=2048, hopSize=1024):
+            freqs, mags = spectral_peaks(spectrum_algo(windowing(frame)))
+            if len(freqs) > 0:
+                diss_vals.append(float(dissonance_algo(freqs, mags)))
+        if diss_vals:
+            result["dissonance"] = round(float(np.mean(diss_vals)), 4)
+
+        # 4. Fenêtre 4 mesures adaptée au BPM (bornée à [3s, duration/2])
+        eff_bpm = float(bpm_hint or bpm or 120.0)
+        eff_bpm = eff_bpm if 40.0 < eff_bpm < 250.0 else 120.0
+        four_bars_sec = min(duration / 2.0, max(3.0, (60.0 / eff_bpm) * 16.0))
+        win_samples = int(four_bars_sec * sr)
+
+        # Détection de fin utile (FadeDetection / chute < -24 dBFS ≈ 0.0631)
+        fade_threshold = 10.0 ** (-24.0 / 20.0)
+        outro_cue_sec = duration
+        hop = int(0.1 * sr)
+        for end_idx in range(len(audio), 0, -hop):
+            start_idx = max(0, end_idx - hop)
+            chunk = audio[start_idx:end_idx]
+            if len(chunk) > 0 and float(np.sqrt(np.mean(np.square(chunk)))) >= fade_threshold:
+                outro_cue_sec = end_idx / float(sr)
+                break
+        result["outro_cue_sec"] = round(outro_cue_sec, 3)
+
+        seg_in = audio[:win_samples]
+        out_end = int(outro_cue_sec * sr)
+        out_start = max(0, out_end - win_samples)
+        seg_out = audio[out_start:out_end]
+
+        def _segment_features(seg):
+            if len(seg) < 2048:
+                return None, None, None
+            rms_val = float(es.RMS()(seg))
+            onset_rate, _ = es.OnsetRate()(seg)
+            c_vals = [float(es.Centroid()(spectrum_algo(windowing(f)))) for f in es.FrameGenerator(seg, frameSize=2048, hopSize=1024)]
+            centroid_val = float(np.mean(c_vals)) if c_vals else None
+            return round(rms_val, 5), round(float(onset_rate), 4), (round(centroid_val, 4) if centroid_val is not None else None)
+
+        rms_in, onset_in, cent_in = _segment_features(seg_in)
+        rms_out, onset_out, cent_out = _segment_features(seg_out)
+        result["rms_edge_in"] = rms_in
+        result["rms_edge_out"] = rms_out
+        result["onset_rate_in"] = onset_in
+        result["onset_rate_out"] = onset_out
+        result["centroid_in"] = cent_in
+        result["centroid_out"] = cent_out
+
+        # Intro calme : faible RMS et faible densité d'attaques (autorise ducking/voice-over)
+        if rms_in is not None and onset_in is not None:
+            result["intro_calme"] = bool(rms_in < 0.08 and onset_in < 1.5)
+    except Exception:
+        return result
+
+    return result
+
+
+def analyze_short_audio(file_path: str) -> Dict[str, object]:
+    """
+    Analyse Essentia commune pour les jingles et FX (Lot 3).
+    Retourne : key_camelot, spectral_centroid, is_spoken, has_music.
+    """
+    result: Dict[str, object] = {
+        "key_camelot": None,
+        "spectral_centroid": None,
+        "is_spoken": False,
+        "has_music": False,
+    }
+    if not os.path.exists(file_path):
+        return result
+
+    key_info = calculate_key(file_path)
+    if key_info and key_info.get("camelot") != "?":
+        result["key_camelot"] = key_info["camelot"]
+
+    try:
+        import numpy as np
+        import essentia.standard as es
+
+        sr = 44100
+        audio = es.MonoLoader(filename=file_path, sampleRate=sr)()
+        if len(audio) >= 2048:
+            spectrum_algo = es.Spectrum()
+            windowing = es.Windowing(type="hann")
+            c_vals = [float(es.Centroid()(spectrum_algo(windowing(f)))) for f in es.FrameGenerator(audio, frameSize=2048, hopSize=1024)]
+            if c_vals:
+                result["spectral_centroid"] = round(float(np.mean(c_vals)), 4)
+
+            # Heuristique simple voix vs musique (zcr / beat confidence)
+            _, _, beats_conf, _, _ = es.RhythmExtractor2013(method="multifeature")(audio)
+            has_music = float(beats_conf) >= 0.4
+            result["has_music"] = has_music
+            result["is_spoken"] = not has_music
+    except ImportError:
+        pass
+    except Exception:
+        pass
+
+    return result

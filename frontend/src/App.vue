@@ -1,224 +1,384 @@
+<template>
+  <div class="app-shell" :class="{ eco: isEco }">
+    <AdminConsole v-if="isAdminRoute" />
+
+    <template v-else>
+      <header class="top-bar">
+        <span class="brand">0RADI0</span>
+        <div class="top-actions">
+          <button class="pill" @click="isEco = !isEco">
+            {{ isEco ? 'FULL' : 'ÉCO' }}
+          </button>
+          <a class="pill" href="/admin">ADMIN</a>
+        </div>
+      </header>
+
+      <main class="center-stage">
+        <p v-if="creneauLabel" class="creneau-banner">{{ creneauLabel }}</p>
+
+        <h1 class="track-title">{{ currentTrack?.titre || 'En attente de flux…' }}</h1>
+        <p class="track-artist">{{ currentTrack?.artiste || 'RADIO-ZERO' }}</p>
+
+        <div v-if="visibleTags.length" class="tags-row">
+          <span v-for="tag in visibleTags" :key="tag" class="tag-pill">{{ tag }}</span>
+        </div>
+
+        <p class="credit-line">
+          <template v-if="currentTrack?.propose_par">
+            Proposé par {{ currentTrack.propose_par }}
+          </template>
+          <template v-else>
+            « La radio influencée par qui l'écoute »
+          </template>
+        </p>
+
+        <button class="play-btn" @click="toggleAudio">
+          {{ audioStatusLabel }}
+        </button>
+      </main>
+
+      <footer v-if="!isEco" class="bottom-bar">
+        <button class="drawer-btn" @click="activeDrawer = activeDrawer === 'history' ? null : 'history'">
+          HISTORIQUE
+        </button>
+        <button class="drawer-btn" @click="activeDrawer = activeDrawer === 'influence' ? null : 'influence'">
+          INFLUENCER · {{ countdownLabel }}
+        </button>
+      </footer>
+
+      <footer v-else class="bottom-bar eco-footer">
+        <span>« La radio influencée par qui l'écoute »</span>
+      </footer>
+
+      <section v-if="!isEco && activeDrawer === 'history'" class="drawer">
+        <h3>Historique récent</h3>
+        <ul class="history-list">
+          <li v-for="(item, idx) in history" :key="idx">
+            <strong>{{ item.titre }}</strong> — {{ item.artiste }}
+          </li>
+          <li v-if="!history.length">Aucun titre précédent.</li>
+        </ul>
+      </section>
+
+      <section v-if="!isEco && activeDrawer === 'influence'" class="drawer">
+        <h3>Influencer la suite</h3>
+
+        <label class="slider-label">
+          Énergie : <strong>{{ voteEnergy }}</strong> / 5
+          <input
+            v-model.number="voteEnergy"
+            type="range"
+            min="1"
+            max="5"
+            step="1"
+            @input="scheduleVote"
+          />
+        </label>
+
+        <div class="tag-cloud">
+          <button
+            v-for="tag in canonicalTags"
+            :key="tag"
+            class="cloud-tag"
+            :class="{ selected: selectedTags.includes(tag) }"
+            @click="toggleTag(tag)"
+          >
+            {{ tag }}
+          </button>
+        </div>
+
+        <p class="projection">
+          Trajectoire estimée : {{ selectedTags.length ? selectedTags.join(', ') : (visibleTags.join(', ') || 'dérive libre') }}
+          — {{ totalVotes }} vote(s)
+        </p>
+        <p v-if="voteFeedback" class="feedback">{{ voteFeedback }}</p>
+      </section>
+    </template>
+
+    <audio ref="audioEl" :src="streamUrl" preload="none" @playing="isConnecting = false; isPlaying = true" @pause="isPlaying = false" />
+  </div>
+</template>
+
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import AdminConsole from './components/AdminConsole.vue'
 
-const apiBase =
-  import.meta.env.VITE_API_URL ||
-  `${window.location.protocol}//${window.location.hostname}:8080`
+const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:8080/api/v1'
+const wsUrl = import.meta.env.VITE_WS_URL || 'ws://localhost:8080/ws'
+const streamUrl = import.meta.env.VITE_STREAM_URL || 'http://localhost:8000/live.opus'
 
-const streamUrl =
-  import.meta.env.VITE_STREAM_URL ||
-  `${window.location.protocol}//${window.location.hostname}:8000/live.opus`
+const isAdminRoute = window.location.pathname.startsWith('/admin')
+const isEco = ref(false)
+const activeDrawer = ref(null)
 
-const audioRef = ref(null)
-const isPlaying = ref(false)
 const currentTrack = ref(null)
-const historyTracks = ref([])
-const statusText = ref('Prêt')
+const history = ref([])
+const creneauLabel = ref('')
+
+const audioEl = ref(null)
+const isPlaying = ref(false)
+const isConnecting = ref(false)
+
+const voteEnergy = ref(3)
+const selectedTags = ref([])
+const totalVotes = ref(0)
+const voteFeedback = ref('')
+const countdownSec = ref(30)
+
+const canonicalTags = [
+  'afro', 'jazz', 'fusion', 'rock', 'freestyle', 'rap', 'g-funk',
+  'hyperpop', 'reggae', 'funk', 'disco', 'pop', 'dnb', 'breakbeat',
+  'house', 'techno', 'sample', 'typebeat', 'acoustic', 'drumless', 'fouronthefloor',
+]
+
+const visibleTags = computed(() => {
+  const raw = currentTrack.value?.tags
+  if (!raw) return []
+  return String(raw)
+    .split(',')
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .slice(0, 3)
+})
+
+const audioStatusLabel = computed(() => {
+  if (isConnecting.value) return 'Connexion…'
+  return isPlaying.value ? '⏸ PAUSE' : '▶ LECTURE'
+})
+
+const countdownLabel = computed(() => `0:${String(countdownSec.value).padStart(2, '0')}`)
 
 let ws = null
-let reconnectTimer = null
+let timer = null
+let voteDebounce = null
+
+function toggleAudio() {
+  if (!audioEl.value) return
+  if (isPlaying.value) {
+    audioEl.value.pause()
+  } else {
+    isConnecting.value = true
+    audioEl.value.play().catch(() => {
+      isConnecting.value = false
+    })
+  }
+}
+
+function toggleTag(tag) {
+  const idx = selectedTags.value.indexOf(tag)
+  if (idx >= 0) {
+    selectedTags.value.splice(idx, 1)
+  } else if (selectedTags.value.length < 3) {
+    selectedTags.value.push(tag)
+  }
+  scheduleVote()
+}
+
+function scheduleVote() {
+  clearTimeout(voteDebounce)
+  voteDebounce = setTimeout(sendVote, 300)
+}
+
+async function sendVote() {
+  try {
+    const res = await fetch(`${apiBase}/votes`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        energie: voteEnergy.value,
+        tags: selectedTags.value,
+      }),
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const data = await res.json()
+    totalVotes.value = data.total_votes ?? 0
+    voteFeedback.value = `Vote pris en compte (énergie moy. ${data.target_energy})`
+  } catch (err) {
+    voteFeedback.value = `Erreur vote : ${err.message}`
+  }
+}
 
 async function fetchNowPlaying() {
   try {
-    const res = await fetch(`${apiBase}/api/v1/now-playing`)
+    const res = await fetch(`${apiBase}/now-playing`)
     if (!res.ok) return
     const data = await res.json()
-    currentTrack.value = data.current
-    historyTracks.value = data.history || []
+    currentTrack.value = data.current || data.track || null
+    history.value = data.history || data.previous || []
   } catch {
-    // Silencieux si l'API est momentanément indisponible
+    // silence
   }
 }
 
-function connectWebSocket() {
-  const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  const wsBase = apiBase.replace(/^https?:/, wsProto)
-  ws = new WebSocket(`${wsBase}/ws`)
-
-  ws.onmessage = (event) => {
-    try {
-      const payload = JSON.parse(event.data)
-      if (payload.event === 'now_playing') {
-        currentTrack.value = payload.current
-        historyTracks.value = payload.history || []
-      }
-    } catch {
-      // Ignorer les messages non JSON
-    }
-  }
-
-  ws.onclose = () => {
-    reconnectTimer = setTimeout(connectWebSocket, 5000)
-  }
-}
-
-async function togglePlay() {
-  const audio = audioRef.value
-  if (!audio) return
-
-  if (isPlaying.value) {
-    audio.pause()
-    audio.removeAttribute('src')
-    audio.load()
-    isPlaying.value = false
-    statusText.value = 'En pause'
-    return
-  }
-
+function connectWs() {
   try {
-    statusText.value = 'Connexion au flux...'
-    audio.src = streamUrl
-    await audio.play()
-    isPlaying.value = true
-    statusText.value = 'En direct'
+    ws = new WebSocket(wsUrl)
+    ws.onmessage = (event) => {
+      try {
+        const msg = JSON.parse(event.data)
+        if (msg.current || msg.track) {
+          currentTrack.value = msg.current || msg.track
+          countdownSec.value = 30
+        }
+        if (msg.history || msg.previous) {
+          history.value = msg.history || msg.previous
+        }
+      } catch {
+        // silence
+      }
+    }
   } catch {
-    isPlaying.value = false
-    statusText.value = 'Flux indisponible'
+    // silence
   }
 }
 
 onMounted(() => {
+  if (isAdminRoute) return
   fetchNowPlaying()
-  connectWebSocket()
+  connectWs()
+  timer = setInterval(() => {
+    countdownSec.value = countdownSec.value > 0 ? countdownSec.value - 1 : 30
+  }, 1000)
 })
 
 onBeforeUnmount(() => {
-  if (reconnectTimer) clearTimeout(reconnectTimer)
+  clearInterval(timer)
+  clearTimeout(voteDebounce)
   if (ws) ws.close()
 })
 </script>
 
-<template>
-  <main class="container">
-    <header>
-      <h1>RADIO</h1>
-      <span class="status">{{ statusText }}</span>
-    </header>
-
-    <section class="player">
-      <button class="play-btn" @click="togglePlay">
-        {{ isPlaying ? 'Pause' : 'Play' }}
-      </button>
-      <div class="now-playing">
-        <div class="label">En cours</div>
-        <div v-if="currentTrack" class="track-title">
-          {{ currentTrack.titre }} — {{ currentTrack.artiste }}
-        </div>
-        <div v-else class="track-empty">En attente de diffusion...</div>
-      </div>
-      <audio ref="audioRef" preload="none" />
-    </section>
-
-    <section class="history">
-      <h2>Précédemment</h2>
-      <ul v-if="historyTracks.length">
-        <li v-for="track in historyTracks" :key="`${track.id}-${track.played_at}`">
-          {{ track.titre }} — {{ track.artiste }}
-        </li>
-      </ul>
-      <p v-else class="track-empty">Aucun historique récent.</p>
-    </section>
-  </main>
-</template>
-
-<style>
-:root {
-  color-scheme: dark;
+<style scoped>
+.app-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: #0d0d0f;
+  color: #f4f4f5;
   font-family: system-ui, -apple-system, sans-serif;
+  padding: 1rem 1.25rem;
+  box-sizing: border-box;
 }
-
-body {
-  margin: 0;
-  background: #111;
-  color: #f3f3f3;
-}
-
-.container {
-  max-width: 520px;
-  margin: 4rem auto;
-  padding: 0 1.25rem;
-}
-
-header {
+.top-bar, .bottom-bar {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
-  border-bottom: 1px solid #2a2a2a;
-  padding-bottom: 0.75rem;
+  align-items: center;
+  gap: 0.75rem;
+}
+.brand {
+  font-weight: 800;
+  letter-spacing: 0.14em;
+}
+.top-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+.pill, .drawer-btn, .play-btn, .cloud-tag {
+  border: 1px solid #3f3f46;
+  background: #18181b;
+  color: #f4f4f5;
+  border-radius: 999px;
+  padding: 0.4rem 0.85rem;
+  cursor: pointer;
+  text-decoration: none;
+  font-size: 0.85rem;
+}
+.center-stage {
+  text-align: center;
+  max-width: 780px;
+  margin: auto;
+  padding: 2rem 0;
+}
+.creneau-banner {
+  font-size: 0.85rem;
+  color: #fbbf24;
+  margin-bottom: 0.75rem;
+}
+.track-title {
+  font-size: clamp(1.75rem, 5vw, 3.75rem);
+  margin: 0.25rem 0;
+  line-height: 1.08;
+}
+.track-artist {
+  font-size: clamp(1rem, 2.5vw, 1.6rem);
+  color: #a1a1aa;
+  margin: 0.25rem 0 1rem;
+}
+.tags-row {
+  display: flex;
+  justify-content: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.75rem;
+}
+.tag-pill {
+  border: 1px solid #3f3f46;
+  border-radius: 999px;
+  padding: 0.2rem 0.65rem;
+  font-size: 0.8rem;
+  color: #d4d4d8;
+}
+.credit-line {
+  font-size: 0.9rem;
+  color: #a1a1aa;
   margin-bottom: 1.5rem;
 }
-
-h1 {
-  margin: 0;
-  font-size: 1.4rem;
-  letter-spacing: 0.08em;
-}
-
-.status {
-  font-size: 0.85rem;
-  color: #999;
-}
-
-.player {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  padding: 1rem;
-  background: #1a1a1a;
-  border: 1px solid #2a2a2a;
-  border-radius: 8px;
-  margin-bottom: 1.75rem;
-}
-
 .play-btn {
-  min-width: 76px;
-  padding: 0.65rem 1rem;
-  border: none;
-  border-radius: 6px;
-  background: #f3f3f3;
-  color: #111;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.play-btn:hover {
-  background: #dcdcdc;
-}
-
-.label {
-  font-size: 0.75rem;
-  text-transform: uppercase;
-  color: #888;
-  margin-bottom: 0.25rem;
-}
-
-.track-title {
+  padding: 0.7rem 1.8rem;
   font-size: 1rem;
   font-weight: 600;
+  background: #f4f4f5;
+  color: #0d0d0f;
 }
-
-.track-empty {
-  color: #777;
-  font-size: 0.9rem;
-}
-
-.history h2 {
+.eco-footer {
+  justify-content: center;
+  color: #71717a;
   font-size: 0.85rem;
-  text-transform: uppercase;
-  color: #888;
-  margin: 0 0 0.6rem;
 }
-
-.history ul {
+.drawer {
+  margin: 0.75rem auto 0;
+  width: 100%;
+  max-width: 720px;
+  background: #18181b;
+  border: 1px solid #27272a;
+  border-radius: 12px;
+  padding: 1rem;
+}
+.slider-label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-bottom: 0.75rem;
+}
+.tag-cloud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.75rem;
+}
+.cloud-tag.selected {
+  background: #f4f4f5;
+  color: #0d0d0f;
+  border-color: #f4f4f5;
+}
+.projection {
+  font-size: 0.88rem;
+  color: #d4d4d8;
+}
+.feedback {
+  font-size: 0.85rem;
+  color: #93c5fd;
+  margin-top: 0.35rem;
+}
+.history-list {
   list-style: none;
   padding: 0;
-  margin: 0;
-}
-
-.history li {
-  padding: 0.5rem 0;
-  border-bottom: 1px solid #222;
-  font-size: 0.92rem;
-  color: #ccc;
+  margin: 0.5rem 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  font-size: 0.9rem;
 }
 </style>

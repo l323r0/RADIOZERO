@@ -245,3 +245,88 @@ async def select_next_track_v1(session: AsyncSession) -> Optional[Track]:
     await session.refresh(winner)
 
     return winner
+
+
+async def select_next_track_arc(
+    session: AsyncSession,
+    alpha: float = 0.0,
+    target_energy: Optional[float] = None,
+    target_tags: Optional[Set[str]] = None,
+) -> Optional[Tuple[Track, object]]:
+    """
+    Sélectionne la prochaine piste via le moteur Arc X=3 (Lot 4).
+    Conserve le garde-fou Just-In-Time (file_missing) et met à jour
+    play_count, last_played_date et play_history.
+    """
+    from app.services.arc_engine import algo_prochain_son
+    from app.services.match_matrix import match_matrix
+
+    now_naive = datetime.utcnow()
+    last_track = await get_last_played_track(session)
+
+    # Comptage des artistes sur les 15 derniers titres
+    recent_q = (
+        select(Track.artiste)
+        .join(PlayHistory, PlayHistory.track_id == Track.id)
+        .order_by(desc(PlayHistory.played_at), desc(PlayHistory.id))
+        .limit(15)
+    )
+    recent_res = await session.execute(recent_q)
+    recent_artists_count = {}
+    for artiste in recent_res.scalars().all():
+        key = str(artiste or "").strip().lower()
+        if key and key != "inconnu":
+            recent_artists_count[key] = recent_artists_count.get(key, 0) + 1
+
+    stmt = select(Track).where(Track.activ.is_(True), Track.is_available.is_(True))
+    result = await session.execute(stmt)
+    candidates = list(result.scalars().all())
+    if not candidates:
+        return None
+
+    if match_matrix.size == 0:
+        match_matrix.build(candidates)
+
+    arc_res = algo_prochain_son(
+        current_track=last_track,
+        candidates=candidates,
+        now=now_naive,
+        recent_artists=recent_artists_count,
+        alpha=alpha,
+        target_energy=target_energy,
+        target_tags=target_tags,
+        matrix=match_matrix,
+    )
+    if not arc_res.trajectoire:
+        return None
+
+    winner: Optional[Track] = None
+    for candidate in arc_res.trajectoire:
+        if check_track_file_exists(candidate.path):
+            winner = candidate
+            break
+        candidate.is_available = False
+        candidate.disabled_reason = "file_missing"
+        candidate.last_checked_at = now_naive
+        session.add(candidate)
+
+    if not winner:
+        await session.commit()
+        return None
+
+    winner.last_played_date = now_naive
+    winner.last_checked_at = now_naive
+    winner.play_count = (winner.play_count or 0) + 1
+    if winner.disabled_reason == "file_missing":
+        winner.disabled_reason = None
+
+    session.add(PlayHistory(
+        track_id=winner.id,
+        played_at=now_naive,
+        target_energy=float(target_energy if target_energy is not None else winner.energie),
+        total_votes=0,
+    ))
+    await session.commit()
+    await session.refresh(winner)
+
+    return winner, arc_res

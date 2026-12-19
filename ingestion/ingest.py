@@ -434,88 +434,88 @@ def _run_pipeline(
                 click.secho("⏳ Finalisation du traitement audio en cours...", fg="cyan")
             prep = audio_future.result()
 
-        if prep["status"] == "norm_error":
-            click.secho(f"✖ Échec de la normalisation : {prep['error']}", fg="red")
-            move_to_quarantine(raw_file, quarantine_dir, prep["error"])
-            _cleanup_source_sidecar(raw_file)
-            continue
+            if prep["status"] == "norm_error":
+                click.secho(f"✖ Échec de la normalisation : {prep['error']}", fg="red")
+                move_to_quarantine(raw_file, quarantine_dir, prep["error"])
+                _cleanup_source_sidecar(raw_file)
+                continue
 
-        norm_file = prep["norm_file"]
-        meta["audio_hash"] = prep.get("audio_hash")
-        if prep.get("calculated_bpm") is not None:
-            meta["calculated_bpm"] = prep["calculated_bpm"]
-        if prep.get("key_result") is not None:
-            meta["key_result"] = prep["key_result"]
-        if prep.get("danceabilite") is not None:
-            meta["danceabilite"] = prep["danceabilite"]
+            norm_file = prep["norm_file"]
+            meta["audio_hash"] = prep.get("audio_hash")
+            if prep.get("calculated_bpm") is not None:
+                meta["calculated_bpm"] = prep["calculated_bpm"]
+            if prep.get("key_result") is not None:
+                meta["key_result"] = prep["key_result"]
+            if prep.get("danceabilite") is not None:
+                meta["danceabilite"] = prep["danceabilite"]
 
-        if not item_result:
-            if os.path.exists(norm_file):
-                os.remove(norm_file)
-            click.secho("✖ Opération annulée. Fichiers temporaires supprimés.\n", fg="yellow")
-            continue
+            if not item_result:
+                if os.path.exists(norm_file):
+                    os.remove(norm_file)
+                click.secho("✖ Opération annulée. Fichiers temporaires supprimés.\n", fg="yellow")
+                continue
 
-        # Détection de doublons (mode musique) avant insertion en base
-        if check_duplicates and duplicates_dir:
-            audio_hash = meta.get("audio_hash")
-            dup = find_duplicate_track(
-                conn=conn,
-                audio_hash=audio_hash,
-                artiste=meta.get("artiste", ""),
-                titre=meta.get("titre", ""),
-                duration_sec=duration_sec,
-                source_type=source_type,
-                source_id=source_id,
-            )
-            if dup:
-                match_type, existing = dup
-                if match_type == "exact":
-                    click.secho(
-                        f"  ⚠ Doublon exact détecté : "
-                        f"'{existing['artiste']} - {existing['titre']}' ({existing['path']})",
-                        fg="yellow",
-                        bold=True,
-                    )
-                    move_to_duplicates(
-                        raw_file,
-                        duplicates_dir,
-                        f"Doublon exact (hash={str(audio_hash)[:12]}, src={source_id}) de '{existing['artiste']} - {existing['titre']}'",
-                    )
-                    _cleanup_source_sidecar(raw_file)
-                    if os.path.exists(norm_file):
-                        os.remove(norm_file)
-                    click.secho("  → Fichier déplacé vers le dossier doublons.\n", fg="yellow")
-                    continue
-                else:
-                    click.secho(
-                        f"  ⚠ Doublon probable détecté : '{existing['artiste']} - {existing['titre']}' "
-                        f"({existing['duration']}s, {existing['path']})",
-                        fg="yellow",
-                        bold=True,
-                    )
-                    if click.confirm("  Déplacer ce fichier vers le dossier doublons ?", default=True):
+            # Détection de doublons (mode musique) avant insertion en base
+            if check_duplicates and duplicates_dir:
+                audio_hash = meta.get("audio_hash")
+                dup = find_duplicate_track(
+                    conn=conn,
+                    audio_hash=audio_hash,
+                    artiste=meta.get("artiste", ""),
+                    titre=meta.get("titre", ""),
+                    duration_sec=duration_sec,
+                    source_type=source_type,
+                    source_id=source_id,
+                )
+                if dup:
+                    match_type, existing = dup
+                    if match_type == "exact":
+                        click.secho(
+                            f"  ⚠ Doublon exact détecté : "
+                            f"'{existing['artiste']} - {existing['titre']}' ({existing['path']})",
+                            fg="yellow",
+                            bold=True,
+                        )
                         move_to_duplicates(
                             raw_file,
                             duplicates_dir,
-                            f"Doublon probable de '{existing['artiste']} - {existing['titre']}'",
+                            f"Doublon exact (hash={str(audio_hash)[:12]}, src={source_id}) de '{existing['artiste']} - {existing['titre']}'",
                         )
                         _cleanup_source_sidecar(raw_file)
                         if os.path.exists(norm_file):
                             os.remove(norm_file)
                         click.secho("  → Fichier déplacé vers le dossier doublons.\n", fg="yellow")
                         continue
+                    else:
+                        click.secho(
+                            f"  ⚠ Doublon probable détecté : '{existing['artiste']} - {existing['titre']}' "
+                            f"({existing['duration']}s, {existing['path']})",
+                            fg="yellow",
+                            bold=True,
+                        )
+                        if click.confirm("  Déplacer ce fichier vers le dossier doublons ?", default=True):
+                            move_to_duplicates(
+                                raw_file,
+                                duplicates_dir,
+                                f"Doublon probable de '{existing['artiste']} - {existing['titre']}'",
+                            )
+                            _cleanup_source_sidecar(raw_file)
+                            if os.path.exists(norm_file):
+                                os.remove(norm_file)
+                            click.secho("  → Fichier déplacé vers le dossier doublons.\n", fg="yellow")
+                            continue
 
-        base_name, insert_fn = item_result
-        _save_and_commit_audio(
-            norm_file=norm_file,
-            raw_file=raw_file,
-            dest_dir=dest_dir,
-            base_name=base_name,
-            duration_sec=duration_sec,
-            docker_dir=docker_dir,
-            insert_fn=insert_fn,
-            conn=conn,
-        )
+            base_name, insert_fn = item_result
+            _save_and_commit_audio(
+                norm_file=norm_file,
+                raw_file=raw_file,
+                dest_dir=dest_dir,
+                base_name=base_name,
+                duration_sec=duration_sec,
+                docker_dir=docker_dir,
+                insert_fn=insert_fn,
+                conn=conn,
+            )
 
     # 3. Nettoyage final
     shutil.rmtree(temp_dir, ignore_errors=True)

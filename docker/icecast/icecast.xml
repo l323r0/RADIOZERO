@@ -20,6 +20,9 @@
     </authentication>
 
     <hostname>icecast</hostname>
+    <http-headers>
+        <header name="Access-Control-Allow-Origin" value="*" />
+    </http-headers>
 
     <listen-socket>
         <port>8000</port>

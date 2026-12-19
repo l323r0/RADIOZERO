@@ -32,7 +32,7 @@ _ARTIST_CACHE: Dict[str, Optional[str]] = {}
 _RECORDING_CACHE: Dict[Tuple[str, str], dict] = {}
 
 
-def _get_json(url: str, timeout: float = 2.5) -> Optional[dict]:
+def _get_json(url: str, timeout: float = 5) -> Optional[dict]:
     """Effectue une requête GET JSON vers MusicBrainz avec User-Agent et timeout."""
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
     try:
@@ -44,7 +44,7 @@ def _get_json(url: str, timeout: float = 2.5) -> Optional[dict]:
         return None
 
 
-def fetch_artist_nationality(artist: str, timeout: float = 2.5) -> Optional[str]:
+def fetch_artist_nationality(artist: str, timeout: float = 5) -> Optional[str]:
     """Récupère la nationalité probable d'un artiste via MusicBrainz."""
     clean_artist = (artist or "").strip()
     if not clean_artist or clean_artist.lower() == "inconnu":
@@ -76,7 +76,7 @@ def fetch_recording_metadata(
     artist: str,
     title: str,
     allowed_tags: Set[str],
-    timeout: float = 2.5,
+    timeout: float = 5,
 ) -> dict:
     """Récupère l'année originale et les tags autorisés depuis MusicBrainz."""
     clean_artist = (artist or "").strip()

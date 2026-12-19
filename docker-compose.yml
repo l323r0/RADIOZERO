@@ -24,6 +24,8 @@ services:
   # 1. BASE DE DONNÉES RELATIONNELLE (POSTGRESQL 16)
   # ----------------------------------------------------------------------------
   postgres:
+    ports:
+      - "127.0.0.1:5432:5432"
     image: postgres:16-alpine
     container_name: radio-postgres
     restart: unless-stopped
@@ -38,7 +40,11 @@ services:
       - radio-network
     # Aucun port exposé vers l'hôte (isolation stricte)
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-radio_user} -d ${POSTGRES_DB:-radio_db}"]
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-radio_user} -d ${POSTGRES_DB:-radio_db}",
+        ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -197,4 +203,3 @@ services:
       - "${FRONTEND_PORT:-3000}:80"
     networks:
       - radio-network
-

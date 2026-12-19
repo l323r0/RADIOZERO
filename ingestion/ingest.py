@@ -374,7 +374,7 @@ def _run_pipeline(
     is_musique = mode_name == "musique"
     compute_hash = bool(check_duplicates and duplicates_dir)
 
-    with ThreadPoolExecutor(max_workers=2) as executor:
+    with ThreadPoolExecutor(max_workers=4) as executor:
         next_future = executor.submit(
             _process_audio_async, files[0], temp_dir, compute_hash, is_musique
         )
@@ -532,19 +532,18 @@ def _run_pipeline(
 # ==============================================================================
 
 def _handle_musique_item(norm_file: str, filename: str, meta: dict, duration_sec: float, allowed_tags: Set[str]):
-    # Calcul BPM et Clé
-    calculated_bpm = calculate_bpm(norm_file, fallback_bpm=meta.get("existing_bpm"))
+    # Affichage immédiat sans bloquer (BPM / Clé / Danceabilité calculés en arrière-plan)
+    bpm_disp = meta.get("calculated_bpm") or meta.get("existing_bpm") or "calcul en cours..."
+    key_result = meta.get("key_result")
     click.secho(
         f"  ✔ Titre: '{meta['titre']}' | Artiste: '{meta['artiste']}' | "
-        f"BPM: {calculated_bpm} | Durée: {duration_sec}s",
+        f"BPM: {bpm_disp} | Durée: {duration_sec}s",
         fg="green"
     )
-
-    key_result = calculate_key(norm_file)
     if key_result:
         click.secho(f"  ✔ Clé harmonique : {key_result['key_note']} → Camelot {key_result['camelot']}", fg="green")
     else:
-        click.secho("  ℹ  Clé harmonique : non calculée (essentia/librosa absent).", fg="yellow")
+        click.secho("  ℹ  Clé harmonique : calculée en arrière-plan.", fg="cyan")
 
     # Préécoute 5s à 33%
     click.echo("\n🎧 Étape 4 : Qualification Humaine (Audition du refrain à 33%)...")
@@ -552,58 +551,57 @@ def _handle_musique_item(norm_file: str, filename: str, meta: dict, duration_sec
     if preview_proc:
         click.secho("  ▶ Lecture de 5 secondes en cours (ffplay)...", fg="magenta")
 
-    # 1. Énergie
-    energy = None
-    while energy is None:
-        raw = click.prompt("  ⚡ Énergie (note entière de 1 à 5)", type=str).strip()
-        if raw.isdigit() and 1 <= int(raw) <= 5:
-            energy = int(raw)
+    try:
+        # 1. Énergie
+        energy = None
+        while energy is None:
+            raw = click.prompt("  ⚡ Énergie (note entière de 1 à 5)", type=str).strip()
+            if raw.isdigit() and 1 <= int(raw) <= 5:
+                energy = int(raw)
+            else:
+                click.secho("    Erreur : Saisir un chiffre entier entre 1 et 5.", fg="red")
+
+        # 2. Nationalité (mémorise la dernière saisie du lot)
+        default_nat = meta.get("default_nationality", "France")
+        nationality = click.prompt("  🌍 Nationalité de l'artiste", default=default_nat, type=str).strip()
+        if nationality:
+            meta["selected_nationality"] = nationality
+
+        # 3. Année
+        if meta.get("annee") is None:
+            click.secho("  ℹ  Aucune année trouvée dans les tags ID3.", fg="yellow")
+            annee_str = click.prompt("  📅 Année de sortie (laisser vide pour ignorer)", default="", type=str).strip()
+            if annee_str.isdigit() and 1900 <= int(annee_str) <= 2030:
+                meta["annee"] = int(annee_str)
         else:
-            click.secho("    Erreur : Saisir un chiffre entier entre 1 et 5.", fg="red")
+            click.secho(f"  📅 Année détectée depuis les tags ID3 : {meta['annee']}", fg="green")
 
-    # 2. Nationalité (mémorise la dernière saisie du lot)
-    default_nat = meta.get("default_nationality", "France")
-    nationality = click.prompt("  🌍 Nationalité de l'artiste", default=default_nat, type=str).strip()
-    if nationality:
-        meta["selected_nationality"] = nationality
+        # 4. Tags
+        suggested_tags = meta.get("suggested_tags") or []
+        default_tags_str = ",".join(suggested_tags) if suggested_tags else None
+        allowed_tags_list = ", ".join(sorted(allowed_tags))
+        chosen_tags = []
+        primary_style = "Electro"
+        while not chosen_tags:
+            tags_input = click.prompt(
+                f"  🏷  Tags (séparés par virgules) : {allowed_tags_list}\n  Tags",
+                default=default_tags_str,
+                type=str
+            ).strip()
+            candidates = [t.strip().lower() for t in tags_input.split(",") if t.strip()]
+            invalid = [t for t in candidates if t not in allowed_tags]
 
-    # 3. Année
-    if meta.get("annee") is None:
-        click.secho("  ℹ  Aucune année trouvée dans les tags ID3.", fg="yellow")
-        annee_str = click.prompt("  📅 Année de sortie (laisser vide pour ignorer)", default="", type=str).strip()
-        if annee_str.isdigit() and 1900 <= int(annee_str) <= 2030:
-            meta["annee"] = int(annee_str)
-    else:
-        click.secho(f"  📅 Année détectée depuis les tags ID3 : {meta['annee']}", fg="green")
-
-    # 4. Tags
-    suggested_tags = meta.get("suggested_tags") or []
-    default_tags_str = ",".join(suggested_tags) if suggested_tags else None
-    allowed_tags_list = ", ".join(sorted(allowed_tags))
-    chosen_tags = []
-    primary_style = "Electro"
-    while not chosen_tags:
-        tags_input = click.prompt(
-            f"  🏷  Tags (séparés par virgules) : {allowed_tags_list}\n  Tags",
-            default=default_tags_str,
-            type=str
-        ).strip()
-        candidates = [t.strip().lower() for t in tags_input.split(",") if t.strip()]
-        invalid = [t for t in candidates if t not in allowed_tags]
-
-        if not candidates:
-            click.secho("    Erreur : Spécifier au moins 1 tag.", fg="red")
-        elif invalid:
-            click.secho(f"    ✖ Tags non autorisés : {', '.join(invalid)}", fg="red", bold=True)
-            click.secho(f"    Disponibles : {', '.join(sorted(list(allowed_tags)))}", fg="yellow")
-        else:
-            chosen_tags = candidates
-            genre_set = {g.lower() for g in CANONICAL_TAGS.get("genres", [])}
-            primary_genre = next((t for t in chosen_tags if t in genre_set), chosen_tags[0])
-            primary_style = primary_genre.capitalize()
-            click.secho(f"    ✔ Tags validés : {', '.join(chosen_tags)} (Style: {primary_style})", fg="green")
-
-    stop_preview(preview_proc)
+            if not candidates:
+                click.secho("    Erreur : Spécifier au moins 1 tag.", fg="red")
+            elif invalid:
+                click.secho(f"    ✖ Tags non autorisés : {', '.join(invalid)}", fg="red", bold=True)
+                click.secho(f"    Disponibles : {', '.join(sorted(list(allowed_tags)))}", fg="yellow")
+            else:
+                chosen_tags = candidates
+                primary_style = chosen_tags[0].capitalize()
+                click.secho(f"    ✔ Tags validés : {', '.join(chosen_tags)} (Style: {primary_style})", fg="green")
+    finally:
+        stop_preview(preview_proc)
 
     # Récapitulatif
     click.echo()
@@ -613,8 +611,8 @@ def _handle_musique_item(norm_file: str, filename: str, meta: dict, duration_sec
     click.echo(f"│ Titre         : {meta['titre']:<51} │")
     click.echo(f"│ Artiste       : {meta['artiste']:<51} │")
     click.echo(f"│ Style (Tags)  : {primary_style} ({', '.join(chosen_tags)})"[:68] + " │")
-    click.echo(f"│ BPM exact     : {str(calculated_bpm):<51} │")
-    key_disp = f"{key_result['key_note']} ({key_result['camelot']})" if key_result else "Non calculée"
+    click.echo(f"│ BPM exact     : {str(bpm_disp):<51} │")
+    key_disp = f"{key_result['key_note']} ({key_result['camelot']})" if key_result else "Calcul en arrière-plan"
     click.echo(f"│ Clé / Camelot : {key_disp:<51} │")
     click.echo(f"│ Énergie (1-5) : {str(energy):<51} │")
     click.echo(f"│ Nationalité   : {nationality:<51} │")
@@ -632,7 +630,7 @@ def _handle_musique_item(norm_file: str, filename: str, meta: dict, duration_sec
 
     def insert_track(conn, docker_path: str):
         calculated_bpm = meta.get("calculated_bpm") or meta.get("existing_bpm") or 120.0
-        key_result = meta.get("key_result")
+        final_key = meta.get("key_result")
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -661,8 +659,8 @@ def _handle_musique_item(norm_file: str, filename: str, meta: dict, duration_sec
                 (
                     meta["titre"], meta["artiste"], primary_style, ",".join(chosen_tags),
                     calculated_bpm, nationality, energy, meta.get("annee"), "Maitre",
-                    key_result["key_note"] if key_result else None,
-                    key_result["camelot"] if key_result else None,
+                    final_key["key_note"] if final_key else None,
+                    final_key["camelot"] if final_key else None,
                     meta.get("danceabilite"),
                     meta.get("audio_hash"),
                     meta.get("source_type", "local"),

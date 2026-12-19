@@ -39,7 +39,14 @@ def sanitize_filename(name: str) -> str:
 def run_command(cmd: list) -> Tuple[bool, str]:
     """Exécute une commande système via subprocess."""
     try:
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
+        res = subprocess.run(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=True,
+        )
         return True, res.stdout
     except subprocess.CalledProcessError as e:
         return False, e.stderr
@@ -104,7 +111,12 @@ def compute_audio_hash(file_path: str) -> Optional[str]:
         "-map", "0:a", "-f", "s16le", "-ac", "2", "-ar", "44100", "-",
     ]
     try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
     except (FileNotFoundError, OSError):
         return None
 

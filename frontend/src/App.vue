@@ -4,16 +4,19 @@
 
     <template v-else>
       <header class="top-bar">
-        <span class="brand">0RADI0</span>
+        <span class="brand">RADIO-ZERO</span>
         <div class="top-actions">
           <button class="pill" @click="isEco = !isEco">
             {{ isEco ? "FULL" : "ÉCO" }}
+          </button>
+          <button class="pill" :disabled="isSkipping" @click="triggerSkip">
+            {{ isSkipping ? "SKIP…" : "⏭ SKIP" }}
           </button>
           <button
             class="pill"
             @click="activeDrawer = activeDrawer === 'menu' ? null : 'menu'"
           >
-            MENU / ?
+            MENU
           </button>
         </div>
       </header>
@@ -42,6 +45,9 @@
         <button class="play-btn" @click="toggleAudio">
           {{ audioStatusLabel }}
         </button>
+        <p v-if="skipFeedback" class="feedback skip-feedback">
+          {{ skipFeedback }}
+        </p>
       </main>
 
       <footer v-if="!isEco" class="bottom-bar">
@@ -171,6 +177,9 @@ const totalVotes = ref(0);
 const voteFeedback = ref("");
 const countdownSec = ref(30);
 
+const skipPending = ref(false);
+const skipFeedback = ref("");
+
 const canonicalTags = [
   "afro",
   "jazz",
@@ -223,6 +232,23 @@ const countdownLabel = computed(
   () => `0:${String(countdownSec.value).padStart(2, "0")}`,
 );
 
+const isSkipping = ref(false);
+
+async function triggerSkip() {
+  if (isSkipping.value) return;
+  isSkipping.value = true;
+  try {
+    const res = await fetch(`${apiBase}/master/skip`, { method: "POST" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (data.track) applyPayload({ current: data.track });
+  } catch (err) {
+    voteFeedback.value = `Erreur skip : ${err.message}`;
+  } finally {
+    isSkipping.value = false;
+  }
+}
+
 let ws = null;
 let timer = null;
 let voteDebounce = null;
@@ -271,6 +297,37 @@ async function sendVote() {
     voteFeedback.value = `Vote pris en compte (énergie moy. ${data.target_energy})`;
   } catch (err) {
     voteFeedback.value = `Erreur vote : ${err.message}`;
+  }
+}
+
+async function triggerSkip() {
+  if (skipPending.value) return;
+  skipPending.value = true;
+  skipFeedback.value = "";
+  try {
+    const res = await fetch(`${apiBase}/master/skip`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Api-Token": localStorage.getItem("radio_master_token") || "",
+      },
+    });
+    if (res.status === 401) {
+      const token = prompt("Token Maître requis pour le skip (X-Api-Token) :");
+      if (!token) throw new Error("Token requis.");
+      localStorage.setItem("radio_master_token", token);
+      return triggerSkip();
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const fxName = data.fx_sample?.name;
+    skipFeedback.value = `Skip → ${data.track.artiste} - ${data.track.titre}${
+      fxName ? ` (FX hard-cut : ${fxName})` : " (HARD_CUT, sans FX)"
+    }`;
+  } catch (err) {
+    skipFeedback.value = `Erreur skip : ${err.message}`;
+  } finally {
+    skipPending.value = false;
   }
 }
 
@@ -431,6 +488,19 @@ onBeforeUnmount(() => {
   justify-content: center;
   color: #71717a;
   font-size: 0.85rem;
+}
+.skip-pill {
+  background: #b91c1c;
+  border-color: #ef4444;
+  font-weight: 600;
+}
+.skip-pill:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.skip-feedback {
+  margin-top: 1rem;
+  color: #fbbf24;
 }
 .drawer {
   margin: 0.75rem auto 0;

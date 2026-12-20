@@ -45,17 +45,31 @@ async def get_master_status(
     }
 
 
+async def pick_hard_cut_fx(session: AsyncSession) -> FX | None:
+    """
+    Sélectionne un FX de hard-cut pour le skip Maître, s'il en existe un :
+    priorité aux FX 'transition_up', sinon n'importe quel FX disponible.
+    """
+    for event_type in ("transition_up", "custom"):
+        res = await session.execute(
+            select(FX)
+            .where(FX.is_available.is_(True), FX.event_type == event_type)
+            .order_by(FX.last_checked_at.desc().nulls_last())
+            .limit(1)
+        )
+        fx = res.scalars().first()
+        if fx:
+            return fx
+    return None
+
+
 @router.post("/skip")
 async def on_master_skip(
     x_api_token: str | None = Header(None),
     session: AsyncSession = Depends(get_db_session),
     redis: aioredis.Redis = Depends(get_redis),
 ):
-    """
-    Skip immédiat T-0 + flag HARD_CUT_FX.
-    Sélectionne le prochain titre via Arc X=3, met à jour Redis et notifie les clients WS.
-    """
-    _verify_master_token(x_api_token)
+    # Beta : skip ouvert à tous (réactiver _verify_master_token(x_api_token) en prod)
 
     arc_selection = await select_next_track_arc(session)
     if not arc_selection:
@@ -67,22 +81,35 @@ async def on_master_skip(
     winner, arc_res = arc_selection
     await redis.set("current_track_id", str(winner.id))
 
-    now_playing = await get_now_playing_data(session)
+    hard_cut_fx = await pick_hard_cut_fx(session)
+
+    now_playing = await get_now_playing_data(session, redis)
     payload = {
         "event": "master_skip",
         "hard_cut_fx": True,
         "fallback_level": arc_res.fallback_level,
         "score": arc_res.score,
+        "fx_sample": (
+            {"id": hard_cut_fx.id, "name": hard_cut_fx.name, "path": hard_cut_fx.path}
+            if hard_cut_fx
+            else None
+        ),
         **now_playing,
     }
     await manager.broadcast(payload)
 
     logger.info(
-        f"[Master Skip] T-0 -> ID={winner.id} '{winner.titre}' | HARD_CUT_FX=True | Fallback={arc_res.fallback_level}"
+        f"[Master Skip] T-0 -> ID={winner.id} '{winner.titre}' | HARD_CUT_FX=True "
+        f"(FX: {hard_cut_fx.name if hard_cut_fx else 'aucun'}) | Fallback={arc_res.fallback_level}"
     )
     return {
         "status": "skipped",
         "hard_cut_fx": True,
+        "fx_sample": (
+            {"id": hard_cut_fx.id, "name": hard_cut_fx.name, "path": hard_cut_fx.path}
+            if hard_cut_fx
+            else None
+        ),
         "track": {
             "id": winner.id,
             "titre": winner.titre,

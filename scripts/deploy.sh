@@ -40,15 +40,16 @@ else
   git push
 fi
 
-# 2. Synchronisation optionnelle des médias audio vers le RPi (hors fichiers temporaires/caches)
 if [ "$SYNC_MEDIA" = true ]; then
-  echo "▶ Synchronisation des médias (music, jingles, fx) vers ${REMOTE}:${REMOTE_DIR}/media/..."
+  REMOTE_MEDIA=$(ssh "$REMOTE" "cd ${REMOTE_DIR} && grep -E '^MEDIA_HOST_PATH=' .env | cut -d= -f2- | tr -d '\"' || true")
+  REMOTE_MEDIA="${REMOTE_MEDIA:-${REMOTE_DIR}/media}"
+  echo "▶ Synchronisation des médias (music, jingles, fx) vers ${REMOTE}:${REMOTE_MEDIA}/..."
   for sub in music jingles fx; do
     if [ -d "media/${sub}" ]; then
       rsync -avz --partial --ignore-existing \
         --exclude='*.source.json' \
         --exclude='.*' \
-        "media/${sub}/" "${REMOTE}:${REMOTE_DIR}/media/${sub}/"
+        "media/${sub}/" "${REMOTE}:${REMOTE_MEDIA}/${sub}/"
     fi
   done
 fi

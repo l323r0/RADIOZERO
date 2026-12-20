@@ -120,7 +120,7 @@ services:
       REDIS_PORT: 6379
       MEDIA_ROOT: /media
     volumes:
-      - ./media:/media:ro
+      - ${MEDIA_HOST_PATH:-./media}:/media:ro
       - ./backend/app:/app/app:ro
     ports:
       - "${BACKEND_PORT:-8080}:8080"
@@ -155,7 +155,7 @@ services:
       LIQUIDSOAP_HARBOR_PORT: 8005
     volumes:
       - ./docker/liquidsoap:/etc/liquidsoap:ro
-      - ./media:/media:ro
+      - ${MEDIA_HOST_PATH:-./media}:/media:ro
     ports:
       # Seul le port Harbor (Direct DJ) est ouvert vers l'extérieur
       - "${LIQUIDSOAP_HARBOR_PORT:-8005}:8005"
@@ -184,7 +184,7 @@ services:
       YOUTUBE_STREAM_KEY: ${YOUTUBE_STREAM_KEY:-}
       MEDIA_ROOT: /media
     volumes:
-      - ./media:/media:ro
+      - ${MEDIA_HOST_PATH:-./media}:/media:ro
     networks:
       - radio-network
 

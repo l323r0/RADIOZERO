@@ -126,8 +126,11 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import AdminConsole from "./components/AdminConsole.vue";
 
-const apiBase = import.meta.env.VITE_API_URL || "http://localhost:8080/api/v1";
-const wsUrl = import.meta.env.VITE_WS_URL || "ws://localhost:8080/ws";
+const apiBase =
+  import.meta.env.VITE_API_URL ||
+  `http://${window.location.hostname}:8080/api/v1`;
+const wsUrl =
+  import.meta.env.VITE_WS_URL || `ws://${window.location.hostname}:8080/ws`;
 const streamUrl =
   import.meta.env.VITE_STREAM_URL ||
   `http://${window.location.hostname}:8000/live.opus`;

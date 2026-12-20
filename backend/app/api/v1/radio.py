@@ -12,12 +12,13 @@ router = APIRouter(tags=["Radio"])
 
 
 class NowPlayingTrack(BaseModel):
-    """Représentation minimale d'une piste diffusée pour l'interface web (Lot 1)."""
     id: int
     titre: str
     artiste: str
     style: str
     bpm: float
+    tags: Optional[str] = None
+    propose_par: Optional[str] = None
     played_at: Optional[str] = None
 
 
@@ -60,6 +61,8 @@ async def get_now_playing_data(
             artiste=track.artiste,
             style=track.style,
             bpm=track.bpm,
+            tags=track.tags,
+            propose_par=track.propose_par,
             played_at=played_at.isoformat() if played_at else None,
         ).model_dump()
         for track, played_at in rows
@@ -72,12 +75,15 @@ async def get_now_playing_data(
             track = res_cur.scalars().first()
             if track:
                 current_item = NowPlayingTrack(
-                    id=track.id,
-                    titre=track.titre,
-                    artiste=track.artiste,
-                    style=track.style,
-                    bpm=track.bpm,
-                ).model_dump()
+            id=track.id,
+            titre=track.titre,
+            artiste=track.artiste,
+            style=track.style,
+            bpm=track.bpm,
+            tags=track.tags,
+            propose_par=track.propose_par,
+            played_at=played_at.isoformat() if played_at else None,
+        ).model_dump()
         if current_item is not None:
             history = [it for it in items if it["id"] != current_id][:3]
             return {"current": current_item, "history": history}

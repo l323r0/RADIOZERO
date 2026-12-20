@@ -9,7 +9,12 @@
           <button class="pill" @click="isEco = !isEco">
             {{ isEco ? "FULL" : "ÉCO" }}
           </button>
-          <a class="pill" href="/admin">ADMIN</a>
+          <button
+            class="pill"
+            @click="activeDrawer = activeDrawer === 'menu' ? null : 'menu'"
+          >
+            MENU / ?
+          </button>
         </div>
       </header>
 
@@ -27,10 +32,11 @@
           }}</span>
         </div>
 
-        <p class="credit-line">
-          <template v-if="currentTrack?.propose_par">
-            Proposé par {{ currentTrack.propose_par }}
-          </template>
+        <p v-if="currentTrack" class="credit-line">
+          Proposé par {{ currentTrack.propose_par || "RADIO-ZERO" }}
+          <template v-if="trackReason">
+            · Choisi pour : {{ trackReason }}</template
+          >
         </p>
 
         <button class="play-btn" @click="toggleAudio">
@@ -58,6 +64,19 @@
       <footer v-else class="bottom-bar eco-footer">
         <span>« La radio influencée par qui l'écoute »</span>
       </footer>
+
+      <section v-if="activeDrawer === 'menu'" class="drawer">
+        <h3>Comment ça marche ?</h3>
+        <p class="menu-text">
+          RADIO-ZERO est une webradio libre et participative diffusant 12h–00h.
+          Utilise <strong>INFLUENCER</strong> pour moduler l'énergie et les tags
+          des prochains morceaux (1 vote modifiable par titre, réinitialisé à
+          chaque piste).
+        </p>
+        <div class="menu-links">
+          <a class="pill" href="/admin">Console Maître (ADMIN)</a>
+        </div>
+      </section>
 
       <section v-if="!isEco && activeDrawer === 'history'" class="drawer">
         <h3>Historique récent</h3>
@@ -99,11 +118,10 @@
         <p class="projection">
           Trajectoire estimée :
           {{
-            selectedTags.length
-              ? selectedTags.join(", ")
+            projectionTags.length
+              ? projectionTags.join(", ")
               : visibleTags.join(", ") || "dérive libre"
-          }}
-          — {{ totalVotes }} vote(s)
+          }}… — votez pour la dévier · {{ totalVotes }} vote(s) considéré(s)
         </p>
         <p v-if="voteFeedback" class="feedback">{{ voteFeedback }}</p>
       </section>
@@ -187,6 +205,15 @@ const visibleTags = computed(() => {
     .slice(0, 3);
 });
 
+const projectionTags = ref([]);
+
+const trackReason = computed(() => {
+  if (currentTrack.value?.raison) return currentTrack.value.raison;
+  if (currentTrack.value?.bpm)
+    return `${Math.round(currentTrack.value.bpm)} BPM`;
+  return "";
+});
+
 const audioStatusLabel = computed(() => {
   if (isConnecting.value) return "Connexion…";
   return isPlaying.value ? "⏸ PAUSE" : "▶ LECTURE";
@@ -251,11 +278,46 @@ async function fetchNowPlaying() {
   try {
     const res = await fetch(`${apiBase}/now-playing`);
     if (!res.ok) return;
-    const data = await res.json();
-    currentTrack.value = data.current || data.track || null;
-    history.value = data.history || data.previous || [];
+    applyPayload(await res.json());
   } catch {
     // silence
+  }
+}
+
+function connectWs() {
+  try {
+    ws = new WebSocket(wsUrl);
+    ws.onmessage = (event) => {
+      try {
+        applyPayload(JSON.parse(event.data));
+      } catch {
+        // silence
+      }
+    };
+  } catch {
+    // silence
+  }
+}
+
+function applyPayload(data) {
+  const next = data.current || data.track || null;
+  if (next && next.id !== currentTrack.value?.id) {
+    voteEnergy.value = 3;
+    selectedTags.value = [];
+    voteFeedback.value = "";
+    countdownSec.value = 30;
+  }
+  if (next) currentTrack.value = next;
+  if (data.history || data.previous)
+    history.value = data.history || data.previous;
+  if (data.projection_tags) projectionTags.value = data.projection_tags;
+  if (typeof data.votes_consideres === "number")
+    totalVotes.value = data.votes_consideres;
+  if (data.creneau_actif?.actif) {
+    const focus = (data.creneau_actif.focus_tags || []).join(", ");
+    creneauLabel.value = `Créneau dédié · ${data.creneau_actif.raison}${focus ? ` · Focus : ${focus}` : ""}`;
+  } else {
+    creneauLabel.value = "";
   }
 }
 

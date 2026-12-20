@@ -177,9 +177,6 @@ const totalVotes = ref(0);
 const voteFeedback = ref("");
 const countdownSec = ref(30);
 
-const skipPending = ref(false);
-const skipFeedback = ref("");
-
 const canonicalTags = [
   "afro",
   "jazz",
@@ -297,37 +294,6 @@ async function sendVote() {
     voteFeedback.value = `Vote pris en compte (énergie moy. ${data.target_energy})`;
   } catch (err) {
     voteFeedback.value = `Erreur vote : ${err.message}`;
-  }
-}
-
-async function triggerSkip() {
-  if (skipPending.value) return;
-  skipPending.value = true;
-  skipFeedback.value = "";
-  try {
-    const res = await fetch(`${apiBase}/master/skip`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Api-Token": localStorage.getItem("radio_master_token") || "",
-      },
-    });
-    if (res.status === 401) {
-      const token = prompt("Token Maître requis pour le skip (X-Api-Token) :");
-      if (!token) throw new Error("Token requis.");
-      localStorage.setItem("radio_master_token", token);
-      return triggerSkip();
-    }
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    const fxName = data.fx_sample?.name;
-    skipFeedback.value = `Skip → ${data.track.artiste} - ${data.track.titre}${
-      fxName ? ` (FX hard-cut : ${fxName})` : " (HARD_CUT, sans FX)"
-    }`;
-  } catch (err) {
-    skipFeedback.value = `Erreur skip : ${err.message}`;
-  } finally {
-    skipPending.value = false;
   }
 }
 

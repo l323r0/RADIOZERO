@@ -70,7 +70,7 @@ async def _trigger_liquidsoap_skip() -> bool:
             asyncio.open_connection("liquidsoap", 1234),
             timeout=2.0,
         )
-        writer.write(b"automation.skip\nquit\n")
+        writer.write(b"automation.flush_and_skip\nquit\n")
         await writer.drain()
         writer.close()
         await writer.wait_closed()

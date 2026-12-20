@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 import redis.asyncio as aioredis
+import asyncio
 
 from app.api.v1.radio import get_now_playing_data
 from app.api.v1.websockets import manager
@@ -62,6 +63,21 @@ async def pick_hard_cut_fx(session: AsyncSession) -> FX | None:
             return fx
     return None
 
+async def _trigger_liquidsoap_skip() -> bool:
+    """Envoie 'automation.skip' à Liquidsoap via son port Telnet interne (1234)."""
+    try:
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection("liquidsoap", 1234),
+            timeout=2.0,
+        )
+        writer.write(b"automation.skip\nquit\n")
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+        return True
+    except Exception as err:
+        logger.warning(f"[Master Skip] Erreur Telnet Liquidsoap : {err}")
+        return False
 
 @router.post("/skip")
 async def on_master_skip(
@@ -80,6 +96,8 @@ async def on_master_skip(
 
     winner, arc_res = arc_selection
     await redis.set("current_track_id", str(winner.id))
+    await _trigger_liquidsoap_skip()
+
 
     hard_cut_fx = await pick_hard_cut_fx(session)
 

@@ -10,6 +10,9 @@
 # Paramètres généraux
 settings.init.allow_root.set(true)
 log.level.set(3)
+settings.server.telnet.set(true)
+settings.server.telnet.bind_addr.set("0.0.0.0")
+settings.server.telnet.port.set(int_of_string(environment.get(default="1234", "LIQUIDSOAP_TELNET_PORT")))
 
 # Variables d'environnement
 backend_url = environment.get(default="http://backend:8080", "BACKEND_URL")
@@ -56,7 +59,7 @@ def get_next_track() =
 end
 
 # Source dynamique : prépare et charge la piste ~30s avant la fin (T-30)
-automation_source = request.dynamic(get_next_track)
+automation_source = request.dynamic(id="automation", get_next_track)
 
 def notify_track_started(m) =
   path = m["filename"]

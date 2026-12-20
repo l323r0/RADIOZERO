@@ -3,9 +3,9 @@
 =============================================================================
 PROJET RADIO - MODULE DE TÉLÉCHARGEMENT DE PLAYLISTS / VIDÉOS YOUTUBE
 =============================================================================
-Télécharge l'audio d'une vidéo ou playlist YouTube via yt-dlp, nettoie les
-métadonnées (Artiste - Titre), écrit les tags ID3 et dépose des fichiers MP3
-nommés proprement dans le dossier d'entrée du pipeline (media/incoming).
+Télécharge l'audio d'une vidéo, d'une playlist ou d'un lot d'URLs YouTube
+via yt-dlp, nettoie les métadonnées (Artiste - Titre), écrit les tags ID3 /
+sidecar .source.json et dépose les fichiers dans media/incoming.
 =============================================================================
 """
 
@@ -15,6 +15,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 import click
@@ -47,6 +48,9 @@ try:
     from ingestion.audio_processing import safe_move, sanitize_filename
 except ImportError:
     from audio_processing import safe_move, sanitize_filename
+
+DEFAULT_ARCHIVE_PATH = os.path.join(BASE_DIR, "media", ".youtube_archive.txt")
+DEFAULT_FAILED_LOG_PATH = os.path.join(BASE_DIR, "media", ".youtube_failed_urls.txt")
 
 YOUTUBE_NOISE_PATTERNS = [
     r"[\(\[\{]\s*(?:official\s+music\s+video|official\s+video|official\s+audio|lyric\s+video|lyrics\s+video|video\s+officiel|clip\s+officiel|audio\s+officiel|hd|4k|hq|remastered|out\s+now)\s*[\)\]\}]",
@@ -188,6 +192,31 @@ def _write_source_sidecar(
         json.dump(payload, f, ensure_ascii=False)
 
 
+def _load_batch_urls(batch_file: str) -> List[str]:
+    """Charge une liste d'URLs depuis un fichier texte (ignore vides et # commentaires)."""
+    urls: List[str] = []
+    with open(batch_file, "r", encoding="utf-8") as f:
+        for line in f:
+            raw = line.strip()
+            if not raw or raw.startswith("#"):
+                continue
+            urls.append(raw)
+    return urls
+
+
+def _log_failed_url(failed_log: str, url: str, reason: str) -> None:
+    """Journalise une URL en échec pour reprise ultérieure."""
+    try:
+        log_dir = os.path.dirname(os.path.abspath(failed_log))
+        if log_dir:
+            os.makedirs(log_dir, exist_ok=True)
+        ts = time.strftime("%Y-%m-%d %H:%M:%S")
+        with open(failed_log, "a", encoding="utf-8") as f:
+            f.write(f"[{ts}] {url} -> {reason}\n")
+    except Exception:
+        pass
+
+
 def download_youtube_playlist(
     url: str,
     output_dir: str,
@@ -199,6 +228,7 @@ def download_youtube_playlist(
     skip_video_ids: Optional[Set[str]] = None,
     sleep_interval: Optional[int] = 1,
     max_sleep_interval: Optional[int] = 3,
+    failed_log: Optional[str] = None,
 ) -> List[str]:
     """
     Télécharge le flux audio d'une vidéo ou playlist YouTube vers output_dir.
@@ -214,6 +244,7 @@ def download_youtube_playlist(
     click.secho("=" * 70, fg="cyan", bold=True)
     click.secho("📥 TÉLÉCHARGEMENT YOUTUBE AUDIO VIA YT-DLP", fg="cyan", bold=True)
     click.secho(f"  • URL source  : {url}", fg="cyan")
+    click.secho(f"  • Format      : {audio_format}", fg="cyan")
     click.secho(f"  • Destination : {output_dir}", fg="cyan")
     if playlist_end:
         click.secho(f"  • Limite      : {playlist_end} titre(s) max", fg="cyan")
@@ -330,6 +361,8 @@ def download_youtube_playlist(
                 info = ydl.extract_info(url, download=True)
                 if not info:
                     click.secho("✖ Aucune donnée extraite depuis YouTube.", fg="red")
+                    if failed_log:
+                        _log_failed_url(failed_log, url, "Aucune donnée extraite")
                     return downloaded_files
 
                 # Filet de sécurité (et compatibilité avec les mocks de test sans hooks)
@@ -338,13 +371,22 @@ def download_youtube_playlist(
 
         except Exception as e:
             click.secho(f"✖ Erreur lors du téléchargement YouTube : {e}", fg="red")
+            if failed_log:
+                _log_failed_url(failed_log, url, str(e))
 
     click.secho(f"✔ Téléchargement terminé : {len(downloaded_files)} fichier(s) extrait(s).\n", fg="green", bold=True)
     return downloaded_files
 
 
 @click.command()
-@click.argument("url")
+@click.argument("url", required=False, default=None)
+@click.option(
+    "--batch-file",
+    "-b",
+    type=click.Path(exists=True, dir_okay=False, readable=True),
+    default=None,
+    help="Fichier texte contenant une URL (vidéo ou playlist) par ligne (# pour commenter).",
+)
 @click.option(
     "--output-dir",
     "-o",
@@ -356,10 +398,10 @@ def download_youtube_playlist(
     "--format",
     "-f",
     "audio_format",
-    type=click.Choice(["mp3", "flac", "wav", "ogg", "raw"], case_sensitive=False),
-    default="mp3",
+    type=click.Choice(["raw", "mp3", "flac", "wav", "ogg"], case_sensitive=False),
+    default="raw",
     show_default=True,
-    help="Format audio cible ('raw' = flux natif sans ré-encodage FFmpeg, plus rapide).",
+    help="Format audio cible ('raw' recommandé pour éviter le double ré-encodage MP3).",
 )
 @click.option(
     "--quality",
@@ -373,7 +415,8 @@ def download_youtube_playlist(
     "--archive",
     "-a",
     "download_archive",
-    default=None,
+    default=DEFAULT_ARCHIVE_PATH,
+    show_default=True,
     help="Fichier archive yt-dlp pour ignorer les vidéos déjà téléchargées.",
 )
 @click.option(
@@ -382,25 +425,71 @@ def download_youtube_playlist(
     "playlist_end",
     type=int,
     default=None,
-    help="Nombre maximum de vidéos à télécharger dans la playlist.",
+    help="Nombre maximum de vidéos à télécharger par playlist.",
+)
+@click.option(
+    "--sleep-interval",
+    type=int,
+    default=1,
+    show_default=True,
+    help="Pause minimale en secondes entre deux téléchargements (0 pour désactiver).",
+)
+@click.option(
+    "--max-sleep-interval",
+    type=int,
+    default=3,
+    show_default=True,
+    help="Pause maximale en secondes entre deux téléchargements.",
+)
+@click.option(
+    "--failed-log",
+    default=DEFAULT_FAILED_LOG_PATH,
+    show_default=True,
+    help="Fichier de journalisation des URLs en échec (utile en mode --batch-file).",
 )
 def main(
-    url: str,
+    url: Optional[str],
+    batch_file: Optional[str],
     output_dir: str,
     audio_format: str,
     audio_quality: str,
     download_archive: Optional[str],
     playlist_end: Optional[int],
+    sleep_interval: int,
+    max_sleep_interval: int,
+    failed_log: Optional[str],
 ):
-    """Télécharge une vidéo ou une playlist YouTube en audio pour le pipeline RADIO."""
-    download_youtube_playlist(
-        url=url,
-        output_dir=output_dir,
-        audio_format=audio_format.lower(),
-        audio_quality=audio_quality,
-        download_archive=download_archive,
-        playlist_end=playlist_end,
-    )
+    """Télécharge une vidéo, une playlist ou un lot d'URLs YouTube pour le pipeline RADIO."""
+    urls: List[str] = []
+    if url:
+        urls.append(url.strip())
+    if batch_file:
+        urls.extend(_load_batch_urls(batch_file))
+
+    if not urls:
+        raise click.UsageError("Fournir une URL ou l'option --batch-file urls.txt.")
+
+    total_downloaded = 0
+    for idx, target_url in enumerate(urls, start=1):
+        if len(urls) > 1:
+            click.secho(f"\n▶ [Lot {idx}/{len(urls)}] {target_url}", fg="yellow", bold=True)
+        files = download_youtube_playlist(
+            url=target_url,
+            output_dir=output_dir,
+            audio_format=audio_format.lower(),
+            audio_quality=audio_quality,
+            download_archive=download_archive,
+            playlist_end=playlist_end,
+            sleep_interval=sleep_interval,
+            max_sleep_interval=max_sleep_interval,
+            failed_log=failed_log,
+        )
+        total_downloaded += len(files)
+
+    if len(urls) > 1:
+        click.secho("=" * 70, fg="green", bold=True)
+        click.secho(f"✔ Lot terminé : {total_downloaded} fichier(s) téléchargé(s) sur {len(urls)} URL(s).", fg="green", bold=True)
+        click.secho("=" * 70, fg="green", bold=True)
 
 
 if __name__ == "__main__":

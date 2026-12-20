@@ -1,6 +1,6 @@
 import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Header, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 from app.api.v1 import creneaux, liquidsoap, master, radio, votes, websockets
@@ -13,6 +13,16 @@ from app.services.match_matrix import match_matrix
 logger = logging.getLogger("radio.main")
 
 
+async def _rebuild_match_matrix(session) -> int:
+    """Charge toutes les pistes actives & disponibles et reconstruit la matrice M[N, N]."""
+    res = await session.execute(
+        select(Track).where(Track.activ == True, Track.is_available == True)
+    )
+    tracks = res.scalars().all()
+    match_matrix.build(tracks)
+    return match_matrix.size
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Démarrage : audit de disponibilité des sons + construction matrice M[N, N]
@@ -21,13 +31,8 @@ async def lifespan(app: FastAPI):
         async with AsyncSessionLocal() as session:
             stats = await sync_catalog_availability(session)
             app.state.catalog_stats = stats
-
-            res = await session.execute(
-                select(Track).where(Track.activ == True, Track.is_available == True)
-            )
-            tracks = res.scalars().all()
-            match_matrix.build(tracks)
-            logger.info(f"[Startup] Matrice M[{match_matrix.size}, {match_matrix.size}] chargée en RAM.")
+            size = await _rebuild_match_matrix(session)
+            logger.info(f"[Startup] Matrice M[{size}, {size}] chargée en RAM.")
     except Exception as e:
         logger.error(f"[Startup] Impossible d'initialiser le catalogue/matrice au démarrage : {e}")
         app.state.catalog_stats = {}
@@ -68,12 +73,19 @@ async def health_check():
 
 
 @app.post("/api/v1/catalog/sync", tags=["Administration"])
-async def trigger_catalog_sync():
-    """Déclenche un ré-audit manuel de la présence physique des fichiers du catalogue."""
+async def trigger_catalog_sync(x_api_token: str | None = Header(None)):
+    """Ré-audite la présence des fichiers et reconstruit la matrice M[N, N] en RAM."""
+    if settings.LIQUIDSOAP_API_TOKEN and x_api_token != settings.LIQUIDSOAP_API_TOKEN:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token Maître (X-Api-Token) invalide.",
+        )
     async with AsyncSessionLocal() as session:
         stats = await sync_catalog_availability(session)
         app.state.catalog_stats = stats
-        return {"status": "success", "synced": stats}
+        size = await _rebuild_match_matrix(session)
+        logger.info(f"[Catalog Sync] Catalogue synchronisé et matrice M[{size}, {size}] reconstruite.")
+        return {"status": "success", "synced": stats, "matrix_size": size}
 
 
 # Enregistrement des routeurs
@@ -83,4 +95,3 @@ app.include_router(master.router, prefix=settings.API_V1_STR)
 app.include_router(radio.router, prefix=settings.API_V1_STR)
 app.include_router(votes.router, prefix=settings.API_V1_STR)
 app.include_router(websockets.router)
-

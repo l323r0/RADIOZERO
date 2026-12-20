@@ -51,7 +51,7 @@ try:
         standardize_audio,
     )
     from ingestion.audition import play_preview, stop_preview
-    from ingestion.metadata_enrichment import enrich_track_metadata
+    from ingestion.metadata_enrichment import enrich_track_metadata, enrich_track_metadata, suggest_energy
     from ingestion.tags_reference import ALL_ALLOWED_TAGS, CANONICAL_TAGS
     from ingestion.youtube_downloader import download_youtube_playlist
 except ImportError:
@@ -66,7 +66,7 @@ except ImportError:
         standardize_audio,
     )
     from audition import play_preview, stop_preview
-    from metadata_enrichment import enrich_track_metadata
+    from metadata_enrichment import enrich_track_metadata, suggest_energy
     from tags_reference import ALL_ALLOWED_TAGS, CANONICAL_TAGS
     from youtube_downloader import download_youtube_playlist
 

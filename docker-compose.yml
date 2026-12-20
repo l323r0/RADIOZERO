@@ -131,6 +131,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
+      start_period: 60s
 
   # ----------------------------------------------------------------------------
   # 5. MOTEUR D'AUTOMATION & ROUTAGE LIVE (LIQUIDSOAP)

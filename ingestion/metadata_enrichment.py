@@ -1,13 +1,16 @@
 """
 Enrichissement des métadonnées musicales via l'API publique MusicBrainz
-(sans dépendance externe, avec cache en mémoire et timeout court).
+(rate-limit 1 req/s respecté, timeout généreux, retry automatique et cache mémoire).
 """
 import json
+import time
 from typing import Dict, List, Optional, Set, Tuple
+import urllib.error
 import urllib.parse
 import urllib.request
 
-USER_AGENT = "RADIO-ZERO/1.0 (https://github.com/radio-zero)"
+USER_AGENT = "RADIO-ZERO/1.0 (https://github.com/l323r0/RADIOZERO)"
+MIN_REQUEST_INTERVAL = 1.1  # Limite officielle MusicBrainz : 1 req/s
 
 COUNTRY_CODE_MAP: Dict[str, str] = {
     "US": "USA",
@@ -30,22 +33,45 @@ COUNTRY_CODE_MAP: Dict[str, str] = {
 
 _ARTIST_CACHE: Dict[str, Optional[str]] = {}
 _RECORDING_CACHE: Dict[Tuple[str, str], dict] = {}
+_LAST_REQUEST_TS: float = 0.0
 
 
-def _get_json(url: str, timeout: float = 5) -> Optional[dict]:
-    """Effectue une requête GET JSON vers MusicBrainz avec User-Agent et timeout."""
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            if resp.status != 200:
-                return None
-            return json.loads(resp.read().decode("utf-8"))
-    except Exception:
-        return None
+def _throttle() -> None:
+    global _LAST_REQUEST_TS
+    elapsed = time.monotonic() - _LAST_REQUEST_TS
+    if elapsed < MIN_REQUEST_INTERVAL:
+        time.sleep(MIN_REQUEST_INTERVAL - elapsed)
+    _LAST_REQUEST_TS = time.monotonic()
 
 
-def fetch_artist_nationality(artist: str, timeout: float = 5) -> Optional[str]:
-    """Récupère la nationalité probable d'un artiste via MusicBrainz."""
+def _get_json(url: str, timeout: float = 8.0, retries: int = 2) -> Optional[dict]:
+    """Effectue une requête GET JSON vers MusicBrainz avec throttling et retry."""
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+    )
+    for attempt in range(retries + 1):
+        _throttle()
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if resp.status == 200:
+                    return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            if e.code in (429, 503) and attempt < retries:
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            print(f"  [MusicBrainz] HTTP {e.code} sur {url}")
+            return None
+        except Exception as e:
+            if attempt < retries:
+                time.sleep(1.0)
+                continue
+            print(f"  [MusicBrainz] Indisponible ({e})")
+            return None
+    return None
+
+
+def fetch_artist_nationality(artist: str, timeout: float = 8.0) -> Optional[str]:
     clean_artist = (artist or "").strip()
     if not clean_artist or clean_artist.lower() == "inconnu":
         return None
@@ -76,9 +102,8 @@ def fetch_recording_metadata(
     artist: str,
     title: str,
     allowed_tags: Set[str],
-    timeout: float = 5,
+    timeout: float = 8.0,
 ) -> dict:
-    """Récupère l'année originale et les tags autorisés depuis MusicBrainz."""
     clean_artist = (artist or "").strip()
     clean_title = (title or "").strip()
     if not clean_artist or not clean_title or clean_artist.lower() == "inconnu":
@@ -119,7 +144,6 @@ def fetch_recording_metadata(
 
 
 def enrich_track_metadata(artist: str, title: str, allowed_tags: Set[str]) -> dict:
-    """Enrichit (nationalité, année originale, tags suggérés) via MusicBrainz."""
     nationality = fetch_artist_nationality(artist)
     rec = fetch_recording_metadata(artist, title, allowed_tags)
     return {

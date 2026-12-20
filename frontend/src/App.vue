@@ -68,7 +68,7 @@
       </footer>
 
       <footer v-else class="bottom-bar eco-footer">
-        <span>« La radio influencée par qui l'écoute »</span>
+        <span>« La radio influencée par son public »</span>
       </footer>
 
       <section v-if="activeDrawer === 'menu'" class="drawer">

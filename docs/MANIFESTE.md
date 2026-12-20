@@ -129,7 +129,7 @@ MODE FULL                                       MODE ECO
 |     Proposé par (Nom) · (Raison)        |     |     Proposé par (Nom) · (Raison)        |
 |              ( ▶ LECTURE )              |     |              ( ▶ LECTURE )              |
 |                                         |     |                                         |
-| (HISTORIQUE)       (INFLUENCER · 0:42)  |     | « La radio influencée par qui l'écoute »|
+| (HISTORIQUE)       (INFLUENCER · 0:42)  |     | « La radio influencée par son public »|
 +-----------------------------------------+     +-----------------------------------------+
 ```
 

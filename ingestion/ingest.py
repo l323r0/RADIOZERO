@@ -658,7 +658,7 @@ def _handle_musique_item(norm_file: str, filename: str, meta: dict, duration_sec
                 """,
                 (
                     meta["titre"], meta["artiste"], primary_style, ",".join(chosen_tags),
-                    calculated_bpm, nationality, energy, meta.get("annee"), "Maitre",
+                    calculated_bpm, nationality, energy, meta.get("annee"), "LeZero",
                     final_key["key_note"] if final_key else None,
                     final_key["camelot"] if final_key else None,
                     meta.get("danceabilite"),

@@ -235,6 +235,7 @@ def download_youtube_playlist(
             "ignoreerrors": True,
             "noplaylist": False,
             "quiet": quiet,
+            "remote_components": ["ejs:github"]
         }
 
         if download_archive:

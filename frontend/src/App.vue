@@ -31,7 +31,6 @@
           <template v-if="currentTrack?.propose_par">
             Proposé par {{ currentTrack.propose_par }}
           </template>
-          <template v-else> « La radio influencée par qui l'écoute » </template>
         </p>
 
         <button class="play-btn" @click="toggleAudio">

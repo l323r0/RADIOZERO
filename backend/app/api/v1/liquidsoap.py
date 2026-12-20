@@ -136,6 +136,6 @@ async def track_started(
     # 2. Met à jour la piste réellement en cours
     await redis.set("current_track_id", str(track.id))
     # 3. Notifie l'UI WebSocket
-    now_playing = await get_now_playing_data(session)
+    now_playing = await get_now_playing_data(session, redis)
     await manager.broadcast({"event": "now_playing", **now_playing})
     return {"ok": True, "track_id": track.id, "titre": track.titre}

@@ -321,28 +321,6 @@ function applyPayload(data) {
   }
 }
 
-function connectWs() {
-  try {
-    ws = new WebSocket(wsUrl);
-    ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data);
-        if (msg.current || msg.track) {
-          currentTrack.value = msg.current || msg.track;
-          countdownSec.value = 30;
-        }
-        if (msg.history || msg.previous) {
-          history.value = msg.history || msg.previous;
-        }
-      } catch {
-        // silence
-      }
-    };
-  } catch {
-    // silence
-  }
-}
-
 onMounted(() => {
   if (isAdminRoute) return;
   fetchNowPlaying();

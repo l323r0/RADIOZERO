@@ -75,15 +75,14 @@ async def get_now_playing_data(
             track = res_cur.scalars().first()
             if track:
                 current_item = NowPlayingTrack(
-            id=track.id,
-            titre=track.titre,
-            artiste=track.artiste,
-            style=track.style,
-            bpm=track.bpm,
-            tags=track.tags,
-            propose_par=track.propose_par,
-            played_at=played_at.isoformat() if played_at else None,
-        ).model_dump()
+                id=track.id,
+                titre=track.titre,
+                artiste=track.artiste,
+                style=track.style,
+                bpm=track.bpm,
+                tags=track.tags,
+                propose_par=track.propose_par,
+            ).model_dump()
         if current_item is not None:
             history = [it for it in items if it["id"] != current_id][:3]
             return {"current": current_item, "history": history}

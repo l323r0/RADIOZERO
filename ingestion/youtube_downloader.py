@@ -336,7 +336,6 @@ def download_youtube_playlist(
         if sleep_interval and sleep_interval > 0:
             ydl_opts["sleep_interval"] = sleep_interval
             ydl_opts["max_sleep_interval"] = max(sleep_interval, max_sleep_interval or sleep_interval)
-            ydl_opts["sleep_interval_requests"] = 1
 
         if download_archive:
             archive_dir = os.path.dirname(os.path.abspath(download_archive))

@@ -13,6 +13,7 @@ radio_backup*.sql
 radio_db_backup*.sql
 postgres_data/
 redis_data/
+urls.txt
 
 # Médias & Fichiers temporaires audio (garder uniquement les dossiers via .gitkeep)
 media/*

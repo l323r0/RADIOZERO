@@ -10,6 +10,7 @@ Gère :
 """
 
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -179,10 +180,74 @@ def standardize_audio(input_path: str, temp_dir: str) -> Tuple[bool, Optional[st
     return True, normalized_path, None
 
 
+def _probe_audio_ffprobe(file_path: str) -> dict:
+    """Fallback ffprobe pour les conteneurs non lus par mutagen (ex: WebM/Matroska)."""
+    info = {
+        "duration": 0.0,
+        "titre": None,
+        "artiste": None,
+        "annee": None,
+        "existing_bpm": None,
+        "existing_genre": None,
+    }
+    cmd = [
+        "ffprobe", "-v", "quiet",
+        "-print_format", "json",
+        "-show_format", "-show_streams",
+        file_path,
+    ]
+    ok, out = run_command(cmd)
+    if not ok or not out:
+        return info
+    try:
+        data = json.loads(out)
+    except Exception:
+        return info
+
+    fmt = data.get("format") or {}
+    dur_raw = fmt.get("duration")
+    if dur_raw is None:
+        for stream in data.get("streams") or []:
+            if stream.get("codec_type") == "audio" and stream.get("duration") is not None:
+                dur_raw = stream.get("duration")
+                break
+    try:
+        if dur_raw is not None:
+            info["duration"] = round(float(dur_raw), 2)
+    except (TypeError, ValueError):
+        pass
+
+    tags = {}
+    for stream in data.get("streams") or []:
+        if stream.get("codec_type") == "audio" and isinstance(stream.get("tags"), dict):
+            for k, v in stream["tags"].items():
+                tags.setdefault(str(k).lower(), str(v).strip())
+    if isinstance(fmt.get("tags"), dict):
+        for k, v in fmt["tags"].items():
+            tags[str(k).lower()] = str(v).strip()
+
+    if tags.get("title"):
+        info["titre"] = tags["title"]
+    if tags.get("artist"):
+        info["artiste"] = tags["artist"]
+    if tags.get("genre"):
+        info["existing_genre"] = tags["genre"]
+    date_val = tags.get("date") or tags.get("year") or ""
+    if date_val[:4].isdigit():
+        info["annee"] = int(date_val[:4])
+    bpm_val = tags.get("bpm") or ""
+    if bpm_val:
+        try:
+            info["existing_bpm"] = float(bpm_val)
+        except ValueError:
+            pass
+    return info
+
+
 def extract_metadata(file_path: str) -> dict:
     """
-    Extrait les tags audio (titre, artiste, année, bpm, genre) et la durée via mutagen.
-    Utilise l'interface normalisée easy=True qui unifie MP3, FLAC, OGG et MP4.
+    Extrait les tags audio (titre, artiste, année, bpm, genre) et la durée via mutagen,
+    avec fallback automatique ffprobe (nécessaire pour les conteneurs .webm / Matroska).
     """
     meta = {
         "titre": "Inconnu",
@@ -193,38 +258,51 @@ def extract_metadata(file_path: str) -> dict:
         "existing_genre": None,
     }
 
-    if not HAS_MUTAGEN:
-        meta["titre"] = os.path.splitext(os.path.basename(file_path))[0]
-        return meta
+    if HAS_MUTAGEN:
+        try:
+            audio = mutagen.File(file_path, easy=True)
+            if audio is not None:
+                if hasattr(audio, "info") and hasattr(audio.info, "length"):
+                    meta["duration"] = round(float(audio.info.length), 2)
 
-    try:
-        audio = mutagen.File(file_path, easy=True)
-        if audio is not None:
-            if hasattr(audio, "info") and hasattr(audio.info, "length"):
-                meta["duration"] = round(float(audio.info.length), 2)
+                # Lecture unifiée des métadonnées (EasyID3 / Vorbis / MP4)
+                if audio.get("title"):
+                    meta["titre"] = str(audio["title"][0])
+                if audio.get("artist"):
+                    meta["artiste"] = str(audio["artist"][0])
+                if audio.get("genre"):
+                    meta["existing_genre"] = str(audio["genre"][0])
 
-            # Lecture unifiée des métadonnées (EasyID3 / Vorbis / MP4)
-            if audio.get("title"):
-                meta["titre"] = str(audio["title"][0])
-            if audio.get("artist"):
-                meta["artiste"] = str(audio["artist"][0])
-            if audio.get("genre"):
-                meta["existing_genre"] = str(audio["genre"][0])
+                # Extraction de l'année (ex: '2024' ou '2024-05-12')
+                date_val = str(audio.get("date", [""])[0]).strip()
+                if date_val[:4].isdigit():
+                    meta["annee"] = int(date_val[:4])
 
-            # Extraction de l'année (ex: '2024' ou '2024-05-12')
-            date_val = str(audio.get("date", [""])[0]).strip()
-            if date_val[:4].isdigit():
-                meta["annee"] = int(date_val[:4])
+                # Extraction du BPM existant
+                bpm_val = str(audio.get("bpm", [""])[0]).strip()
+                if bpm_val:
+                    try:
+                        meta["existing_bpm"] = float(bpm_val)
+                    except ValueError:
+                        pass
+        except Exception as e:
+            print(f"[Avertissement] Erreur d'analyse des tags mutagen : {e}")
 
-            # Extraction du BPM existant
-            bpm_val = str(audio.get("bpm", [""])[0]).strip()
-            if bpm_val:
-                try:
-                    meta["existing_bpm"] = float(bpm_val)
-                except ValueError:
-                    pass
-    except Exception as e:
-        print(f"[Avertissement] Erreur d'analyse des tags mutagen : {e}")
+    # Fallback ffprobe si mutagen ne lit pas le conteneur (ex: .webm) ou si la durée est absente
+    if meta["duration"] <= 0.0:
+        probed = _probe_audio_ffprobe(file_path)
+        if probed["duration"] > 0.0:
+            meta["duration"] = probed["duration"]
+        if meta["titre"] == "Inconnu" and probed["titre"]:
+            meta["titre"] = probed["titre"]
+        if meta["artiste"] == "Inconnu" and probed["artiste"]:
+            meta["artiste"] = probed["artiste"]
+        if meta["annee"] is None and probed["annee"] is not None:
+            meta["annee"] = probed["annee"]
+        if meta["existing_bpm"] is None and probed["existing_bpm"] is not None:
+            meta["existing_bpm"] = probed["existing_bpm"]
+        if meta["existing_genre"] is None and probed["existing_genre"]:
+            meta["existing_genre"] = probed["existing_genre"]
 
     # Fallback si aucun titre n'est trouvé dans les tags
     if meta["titre"] == "Inconnu":

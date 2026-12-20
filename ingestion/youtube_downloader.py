@@ -8,6 +8,7 @@ métadonnées (Artiste - Titre), écrit les tags ID3 et dépose des fichiers MP3
 nommés proprement dans le dossier d'entrée du pipeline (media/incoming).
 =============================================================================
 """
+
 import json
 import os
 import re
@@ -66,7 +67,6 @@ def clean_youtube_title(title: str) -> str:
 def parse_artist_title(raw_title: str, uploader: Optional[str] = None) -> Tuple[str, str]:
     """Extrait le duo (Artiste, Titre) à partir du titre YouTube ou du nom de l'uploader."""
     clean_t = clean_youtube_title(raw_title)
-
     separators = [" - ", " – ", " — ", " : "]
     for sep in separators:
         if sep in clean_t:
@@ -82,7 +82,6 @@ def parse_artist_title(raw_title: str, uploader: Optional[str] = None) -> Tuple[
         clean_uploader = re.sub(r"VEVO$", "", clean_uploader, flags=re.IGNORECASE).strip()
         if clean_uploader and clean_uploader.lower() not in ["youtube", "unknown"]:
             artist = clean_uploader
-
     return artist, clean_t
 
 
@@ -102,7 +101,6 @@ def _extract_entry_metadata(entry: Dict[str, Any]) -> Tuple[str, str, Optional[i
     year: Optional[int] = None
     if isinstance(release_year, int) and 1900 <= release_year <= 2030:
         year = release_year
-
     return artist, title, year
 
 
@@ -115,7 +113,6 @@ def update_audio_id3_tags(
     """Met à jour les tags ID3 (Artiste / Titre / Année) d'un fichier audio MP3."""
     if not HAS_MUTAGEN or not file_path.lower().endswith(".mp3"):
         return
-
     try:
         try:
             audio = EasyID3(file_path)
@@ -124,7 +121,6 @@ def update_audio_id3_tags(
             audio_raw.add_tags()
             audio_raw.save()
             audio = EasyID3(file_path)
-
         audio["title"] = [title]
         audio["artist"] = [artist]
         if year is not None:
@@ -172,11 +168,24 @@ def _find_downloaded_file(tmp_dir: str, video_id: Optional[str], audio_format: s
     return None
 
 
-def _write_source_sidecar(file_path: str, video_id: str) -> None:
-    """Enregistre l'ID YouTube dans un fichier compagnon consommé par ingest.py."""
+def _write_source_sidecar(
+    file_path: str,
+    video_id: str,
+    artist: Optional[str] = None,
+    title: Optional[str] = None,
+    year: Optional[int] = None,
+) -> None:
+    """Enregistre l'ID YouTube et les métadonnées nettoyées dans un fichier compagnon."""
     sidecar_path = f"{file_path}.source.json"
+    payload: Dict[str, Any] = {"source_type": "youtube", "source_id": video_id}
+    if artist:
+        payload["artist"] = artist
+    if title:
+        payload["title"] = title
+    if year is not None:
+        payload["year"] = year
     with open(sidecar_path, "w", encoding="utf-8") as f:
-        json.dump({"source_type": "youtube", "source_id": video_id}, f)
+        json.dump(payload, f, ensure_ascii=False)
 
 
 def download_youtube_playlist(
@@ -188,6 +197,8 @@ def download_youtube_playlist(
     playlist_end: Optional[int] = None,
     quiet: bool = False,
     skip_video_ids: Optional[Set[str]] = None,
+    sleep_interval: Optional[int] = 1,
+    max_sleep_interval: Optional[int] = 3,
 ) -> List[str]:
     """
     Télécharge le flux audio d'une vidéo ou playlist YouTube vers output_dir.
@@ -211,6 +222,37 @@ def download_youtube_playlist(
     click.secho("=" * 70, fg="cyan", bold=True)
 
     downloaded_files: List[str] = []
+    finalized_ids: Set[str] = set()
+
+    def _finalize_entry(entry: Dict[str, Any], tmp_dir: str, explicit_path: Optional[str] = None) -> None:
+        video_id = entry.get("id")
+        if not video_id or video_id in finalized_ids:
+            return
+        if skip_video_ids and video_id in skip_video_ids:
+            return
+        tmp_file = explicit_path if (explicit_path and os.path.exists(explicit_path)) else _find_downloaded_file(tmp_dir, video_id, audio_format)
+        if not tmp_file:
+            return
+
+        artist, title, year = _extract_entry_metadata(entry)
+        safe_artist = sanitize_filename(artist)
+        safe_title = sanitize_filename(title)
+
+        if safe_artist and safe_title:
+            base_name = f"{safe_artist}_{safe_title}"
+        elif safe_title:
+            base_name = safe_title
+        else:
+            base_name = sanitize_filename(video_id or "youtube_track") or "youtube_track"
+
+        actual_ext = os.path.splitext(tmp_file)[1].lstrip(".") or audio_format
+        final_path = _resolve_unique_path(output_dir, base_name, actual_ext)
+        safe_move(tmp_file, final_path)
+        update_audio_id3_tags(final_path, artist, title, year=year)
+        _write_source_sidecar(final_path, str(video_id), artist=artist, title=title, year=year)
+        finalized_ids.add(str(video_id))
+        downloaded_files.append(final_path)
+        click.secho(f"  ✔ Téléchargé & préparé : {os.path.basename(final_path)}", fg="green")
 
     with tempfile.TemporaryDirectory(prefix="radio_yt_") as tmp_dir:
         out_template = os.path.join(tmp_dir, "%(id)s.%(ext)s")
@@ -227,16 +269,43 @@ def download_youtube_playlist(
                 "add_metadata": True,
             })
 
+        def _on_postprocessor(d: Dict[str, Any]) -> None:
+            if d.get("status") != "finished":
+                return
+            info_dict = d.get("info_dict") or {}
+            pp_name = d.get("postprocessor")
+            # Pour les formats ré-encodés, attendre la fin de FFmpegMetadata
+            if audio_format != "raw" and pp_name != "FFmpegMetadata":
+                return
+            filepath = info_dict.get("filepath") or info_dict.get("_filename")
+            if info_dict.get("id") and filepath:
+                _finalize_entry(info_dict, tmp_dir, explicit_path=filepath)
+
+        def _on_progress(d: Dict[str, Any]) -> None:
+            # En mode raw sans post-processeur, déplacer immédiatement après téléchargement
+            if audio_format == "raw" and d.get("status") == "finished":
+                info_dict = d.get("info_dict") or {}
+                filepath = d.get("filename")
+                if info_dict.get("id") and filepath:
+                    _finalize_entry(info_dict, tmp_dir, explicit_path=filepath)
+
         ydl_opts: Dict[str, Any] = {
             "format": "bestaudio/best",
             "outtmpl": out_template,
             "concurrent_fragment_downloads": 4,
             "postprocessors": postprocessors,
+            "postprocessor_hooks": [_on_postprocessor],
+            "progress_hooks": [_on_progress],
             "ignoreerrors": True,
             "noplaylist": False,
             "quiet": quiet,
-            "remote_components": ["ejs:github"]
+            "remote_components": ["ejs:github"],
         }
+
+        if sleep_interval and sleep_interval > 0:
+            ydl_opts["sleep_interval"] = sleep_interval
+            ydl_opts["max_sleep_interval"] = max(sleep_interval, max_sleep_interval or sleep_interval)
+            ydl_opts["sleep_interval_requests"] = 1
 
         if download_archive:
             archive_dir = os.path.dirname(os.path.abspath(download_archive))
@@ -261,36 +330,11 @@ def download_youtube_playlist(
                 info = ydl.extract_info(url, download=True)
                 if not info:
                     click.secho("✖ Aucune donnée extraite depuis YouTube.", fg="red")
-                    return []
+                    return downloaded_files
 
+                # Filet de sécurité (et compatibilité avec les mocks de test sans hooks)
                 for entry in _iter_entries(info):
-                    video_id = entry.get("id")
-                    if skip_video_ids and video_id in skip_video_ids:
-                        continue
-                    tmp_file = _find_downloaded_file(tmp_dir, video_id, audio_format)
-                    if not tmp_file:
-                        # Peut arriver si la vidéo était déjà dans download_archive ou indisponible
-                        continue
-
-                    artist, title, year = _extract_entry_metadata(entry)
-                    safe_artist = sanitize_filename(artist)
-                    safe_title = sanitize_filename(title)
-
-                    if safe_artist and safe_title:
-                        base_name = f"{safe_artist}_{safe_title}"
-                    elif safe_title:
-                        base_name = safe_title
-                    else:
-                        base_name = sanitize_filename(video_id or "youtube_track") or "youtube_track"
-
-                    actual_ext = os.path.splitext(tmp_file)[1].lstrip(".") or audio_format
-                    final_path = _resolve_unique_path(output_dir, base_name, actual_ext)
-                    safe_move(tmp_file, final_path)
-                    update_audio_id3_tags(final_path, artist, title, year=year)
-                    if video_id:
-                        _write_source_sidecar(final_path, str(video_id))
-                    downloaded_files.append(final_path)
-                    click.secho(f"  ✔ Téléchargé & préparé : {os.path.basename(final_path)}", fg="green")
+                    _finalize_entry(entry, tmp_dir)
 
         except Exception as e:
             click.secho(f"✖ Erreur lors du téléchargement YouTube : {e}", fg="red")

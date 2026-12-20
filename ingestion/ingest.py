@@ -19,6 +19,7 @@ Architecture unifiée :
   (FFmpeg EBU R128, gestion des dossiers, quarantaine, anti-collision, nettoyage).
 =============================================================================
 """
+
 from concurrent.futures import ThreadPoolExecutor
 import glob
 import json
@@ -40,9 +41,7 @@ from dotenv import load_dotenv
 # Modules internes d'ingestion
 try:
     from ingestion.audio_processing import (
-        calculate_bpm,
-        calculate_danceability,
-        calculate_key,
+        analyze_music_audio,
         compute_audio_hash,
         extract_metadata,
         move_to_duplicates,
@@ -57,9 +56,7 @@ try:
     from ingestion.youtube_downloader import download_youtube_playlist
 except ImportError:
     from audio_processing import (
-        calculate_bpm,
-        calculate_danceability,
-        calculate_key,
+        analyze_music_audio,
         compute_audio_hash,
         extract_metadata,
         move_to_duplicates,
@@ -83,7 +80,6 @@ try:
 except ImportError:
     HAS_PSYCOPG2 = False
 
-
 # Référentiels pour les modes jingle et fx
 JINGLE_TRIGGER_TYPES = ["style", "nationalite", "energie", "hourly", "emergency", "transition"]
 FX_EVENT_TYPES = ["harbor_in", "harbor_out", "transition_up", "transition_down", "energie_up", "energie_down", "custom"]
@@ -93,16 +89,13 @@ def get_db_connection():
     """Établit la connexion à la base de données PostgreSQL de production."""
     if not HAS_PSYCOPG2:
         return None
-
     host = os.getenv("POSTGRES_HOST", "localhost")
     if host == "postgres":
         host = "localhost"
-
     port = int(os.getenv("POSTGRES_PORT", 5432))
     user = os.getenv("POSTGRES_USER", "radio_user")
     password = os.getenv("POSTGRES_PASSWORD", "radio_dev_password_123")
     dbname = os.getenv("POSTGRES_DB", "radio_db")
-
     try:
         return psycopg2.connect(
             host=host,
@@ -124,7 +117,6 @@ def fetch_allowed_tags(conn) -> Set[str]:
     """
     if conn is None:
         return ALL_ALLOWED_TAGS
-
     try:
         with conn.cursor() as cur:
             cur.execute("SELECT tag FROM tags_ref;")
@@ -133,7 +125,6 @@ def fetch_allowed_tags(conn) -> Set[str]:
                 return {row[0].strip().lower() for row in rows}
     except Exception as e:
         click.secho(f"[Avertissement] Erreur lecture tags_ref : {e}. Utilisation des tags par défaut.", fg="yellow")
-
     return ALL_ALLOWED_TAGS
 
 
@@ -147,19 +138,26 @@ def _discover_files(source_dir: str) -> list:
     return sorted(list(set(files)))
 
 
-def _read_source_sidecar(raw_file: str) -> Tuple[str, Optional[str]]:
-    """Lit les métadonnées de provenance (.source.json) si présentes à côté du fichier brut."""
+def _read_source_sidecar_data(raw_file: str) -> dict:
+    """Lit les métadonnées complètes du fichier compagnon .source.json si présent."""
     sidecar_path = f"{raw_file}.source.json"
     if os.path.exists(sidecar_path):
         try:
             with open(sidecar_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            src_type = str(data.get("source_type") or "local").strip()
-            src_id = data.get("source_id")
-            return src_type, (str(src_id).strip() if src_id else None)
+            if isinstance(data, dict):
+                return data
         except Exception:
             pass
-    return "local", None
+    return {}
+
+
+def _read_source_sidecar(raw_file: str) -> Tuple[str, Optional[str]]:
+    """Lit les métadonnées de provenance (.source.json) si présentes à côté du fichier brut."""
+    data = _read_source_sidecar_data(raw_file)
+    src_type = str(data.get("source_type") or "local").strip()
+    src_id = data.get("source_id")
+    return src_type, (str(src_id).strip() if src_id else None)
 
 
 def _cleanup_source_sidecar(raw_file: str) -> None:
@@ -217,7 +215,6 @@ def _save_and_commit_audio(
     if os.path.exists(raw_file):
         os.remove(raw_file)
     _cleanup_source_sidecar(raw_file)
-
     click.secho(f"✔ Élément ajouté avec succès : {dest_filename}\n", fg="green", bold=True)
     return True
 
@@ -238,7 +235,6 @@ def find_duplicate_track(
     """
     if conn is None:
         return None
-
     try:
         with conn.cursor() as cur:
             if source_id:
@@ -257,7 +253,6 @@ def find_duplicate_track(
                         "id": row[0], "titre": row[1], "artiste": row[2],
                         "path": row[3], "duration": row[4],
                     })
-
             if audio_hash:
                 cur.execute(
                     "SELECT id, titre, artiste, path, duration FROM tracks WHERE audio_hash = %s LIMIT 1;",
@@ -269,7 +264,6 @@ def find_duplicate_track(
                         "id": row[0], "titre": row[1], "artiste": row[2],
                         "path": row[3], "duration": row[4],
                     })
-
             clean_artist = (artiste or "").strip()
             clean_title = (titre or "").strip()
             if clean_artist and clean_title and clean_artist.lower() != "inconnu":
@@ -292,7 +286,6 @@ def find_duplicate_track(
                     })
     except Exception as e:
         click.secho(f"[Avertissement] Vérification doublon ignorée ({e}).", fg="yellow")
-
     return None
 
 
@@ -300,7 +293,7 @@ def _process_audio_async(raw_file: str, temp_dir: str, compute_hash: bool, is_mu
     """
     Exécute en parallèle de la saisie humaine :
     1. Standardisation FFmpeg (silenceremove + loudnorm EBU R128).
-    2. Empreinte audio_hash, BPM et clé harmonique (en mode musique).
+    2. Empreinte audio_hash, BPM, clé harmonique et descripteurs Essentia (en mode musique).
     """
     norm_ok, norm_file, norm_err = standardize_audio(raw_file, temp_dir)
     if not norm_ok or not norm_file:
@@ -312,12 +305,16 @@ def _process_audio_async(raw_file: str, temp_dir: str, compute_hash: bool, is_mu
         "audio_hash": compute_audio_hash(norm_file) if compute_hash else None,
         "calculated_bpm": None,
         "key_result": None,
+        "danceabilite": None,
+        "descriptors": {},
     }
     if is_musique:
         meta_norm = extract_metadata(norm_file)
-        result["calculated_bpm"] = calculate_bpm(norm_file, fallback_bpm=meta_norm.get("existing_bpm"))
-        result["key_result"] = calculate_key(norm_file)
-        result["danceabilite"] = calculate_danceability(norm_file)
+        analysis = analyze_music_audio(norm_file, fallback_bpm=meta_norm.get("existing_bpm"))
+        result["calculated_bpm"] = analysis.get("calculated_bpm")
+        result["key_result"] = analysis.get("key_result")
+        result["danceabilite"] = analysis.get("danceabilite")
+        result["descriptors"] = analysis.get("descriptors") or {}
     return result
 
 
@@ -381,7 +378,10 @@ def _run_pipeline(
 
         for idx, raw_file in enumerate(files, start=1):
             filename = os.path.basename(raw_file)
-            source_type, source_id = _read_source_sidecar(raw_file)
+            sidecar = _read_source_sidecar_data(raw_file)
+            source_type = str(sidecar.get("source_type") or "local").strip()
+            source_id_raw = sidecar.get("source_id")
+            source_id = str(source_id_raw).strip() if source_id_raw else None
             click.secho("━" * 70, fg=theme_color)
             click.secho(f"[{idx}/{len(files)}] {mode_name.upper()} entrant : {filename}", fg=theme_color, bold=True)
             click.secho("━" * 70, fg=theme_color)
@@ -394,6 +394,13 @@ def _run_pipeline(
 
             try:
                 meta = extract_metadata(raw_file)
+                # Compléter depuis .source.json (utile notamment avec --format raw)
+                if sidecar.get("artist") and meta.get("artiste") in (None, "", "Inconnu"):
+                    meta["artiste"] = str(sidecar["artist"]).strip()
+                if sidecar.get("title") and meta.get("titre") in (None, "", "Inconnu", os.path.splitext(filename)[0]):
+                    meta["titre"] = str(sidecar["title"]).strip()
+                if isinstance(sidecar.get("year"), int) and meta.get("annee") is None:
+                    meta["annee"] = sidecar["year"]
                 meta["source_type"] = source_type
                 meta["source_id"] = source_id
                 meta["default_nationality"] = last_nationality
@@ -405,6 +412,37 @@ def _run_pipeline(
                 move_to_quarantine(raw_file, quarantine_dir, str(e))
                 _cleanup_source_sidecar(raw_file)
                 continue
+
+            # Pré-contrôle de doublon AVANT l'appel MusicBrainz et la qualification humaine
+            if check_duplicates and duplicates_dir and conn is not None:
+                early_dup = find_duplicate_track(
+                    conn=conn,
+                    audio_hash=None,
+                    artiste=meta.get("artiste", ""),
+                    titre=meta.get("titre", ""),
+                    duration_sec=duration_sec,
+                    source_type=source_type,
+                    source_id=source_id,
+                )
+                if early_dup and early_dup[0] == "exact":
+                    existing = early_dup[1]
+                    click.secho(
+                        f"  ⚠ Doublon exact détecté avant qualification : "
+                        f"'{existing['artiste']} - {existing['titre']}' ({existing['path']})",
+                        fg="yellow",
+                        bold=True,
+                    )
+                    prep = audio_future.result()
+                    if prep.get("norm_file") and os.path.exists(prep["norm_file"]):
+                        os.remove(prep["norm_file"])
+                    move_to_duplicates(
+                        raw_file,
+                        duplicates_dir,
+                        f"Doublon exact anticipé (src={source_id}) de '{existing['artiste']} - {existing['titre']}'",
+                    )
+                    _cleanup_source_sidecar(raw_file)
+                    click.secho("  → Fichier déplacé vers le dossier doublons.\n", fg="yellow")
+                    continue
 
             click.echo("⚙ Normalisation EBU R128 lancée en arrière-plan pendant votre saisie...")
 
@@ -448,6 +486,8 @@ def _run_pipeline(
                 meta["key_result"] = prep["key_result"]
             if prep.get("danceabilite") is not None:
                 meta["danceabilite"] = prep["danceabilite"]
+            if prep.get("descriptors"):
+                meta["descriptors"] = prep["descriptors"]
 
             if not item_result:
                 if os.path.exists(norm_file):
@@ -553,9 +593,17 @@ def _handle_musique_item(norm_file: str, filename: str, meta: dict, duration_sec
 
     try:
         # 1. Énergie
+        suggested_energy = suggest_energy(
+            meta.get("calculated_bpm") or meta.get("existing_bpm"),
+            meta.get("danceabilite"),
+        )
         energy = None
         while energy is None:
-            raw = click.prompt("  ⚡ Énergie (note entière de 1 à 5)", type=str).strip()
+            raw = click.prompt(
+                "  ⚡ Énergie (note entière de 1 à 5)",
+                default=str(suggested_energy) if suggested_energy else None,
+                type=str,
+            ).strip()
             if raw.isdigit() and 1 <= int(raw) <= 5:
                 energy = int(raw)
             else:
@@ -574,7 +622,7 @@ def _handle_musique_item(norm_file: str, filename: str, meta: dict, duration_sec
             if annee_str.isdigit() and 1900 <= int(annee_str) <= 2030:
                 meta["annee"] = int(annee_str)
         else:
-            click.secho(f"  📅 Année détectée depuis les tags ID3 : {meta['annee']}", fg="green")
+            click.secho(f"  📅 Année détectée : {meta['annee']}", fg="green")
 
         # 4. Tags
         suggested_tags = meta.get("suggested_tags") or []
@@ -590,7 +638,6 @@ def _handle_musique_item(norm_file: str, filename: str, meta: dict, duration_sec
             ).strip()
             candidates = [t.strip().lower() for t in tags_input.split(",") if t.strip()]
             invalid = [t for t in candidates if t not in allowed_tags]
-
             if not candidates:
                 click.secho("    Erreur : Spécifier au moins 1 tag.", fg="red")
             elif invalid:
@@ -631,37 +678,78 @@ def _handle_musique_item(norm_file: str, filename: str, meta: dict, duration_sec
     def insert_track(conn, docker_path: str):
         calculated_bpm = meta.get("calculated_bpm") or meta.get("existing_bpm") or 120.0
         final_key = meta.get("key_result")
+        desc = meta.get("descriptors") or {}
+        ticks_json = json.dumps(desc["ticks"]) if desc.get("ticks") is not None else None
         with conn.cursor() as cur:
             cur.execute(
                 """
                 INSERT INTO tracks (
                     titre, artiste, style, tags, bpm, nationalite, energie, annee,
-                    propose_par, key_note, camelot, danceabilite, audio_hash, source_type, source_id,
+                    propose_par, key_note, camelot, danceabilite,
+                    beats_confidence, ticks, key_strength, dynamic_complexity, dissonance,
+                    rms_edge_in, rms_edge_out, onset_rate_in, onset_rate_out,
+                    centroid_in, centroid_out, outro_cue_sec, intro_calme,
+                    audio_hash, source_type, source_id,
                     path, duration, activ, is_available
                 ) VALUES (
-                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                    %s, %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s,
+                    %s, %s::jsonb, %s, %s, %s,
+                    %s, %s, %s, %s,
+                    %s, %s, %s, %s,
+                    %s, %s, %s,
+                    %s, %s, %s, %s
                 ) ON CONFLICT (path) DO UPDATE SET
-                    titre        = EXCLUDED.titre,
-                    artiste      = EXCLUDED.artiste,
-                    style        = EXCLUDED.style,
-                    tags         = EXCLUDED.tags,
-                    bpm          = EXCLUDED.bpm,
-                    energie      = EXCLUDED.energie,
-                    key_note     = EXCLUDED.key_note,
-                    camelot      = EXCLUDED.camelot,
-                    danceabilite = COALESCE(EXCLUDED.danceabilite, tracks.danceabilite),
-                    audio_hash   = COALESCE(EXCLUDED.audio_hash, tracks.audio_hash),
-                    source_type  = EXCLUDED.source_type,
-                    source_id    = COALESCE(EXCLUDED.source_id, tracks.source_id),
-                    is_available = TRUE,
-                    disabled_reason = NULL;
+                    titre              = EXCLUDED.titre,
+                    artiste            = EXCLUDED.artiste,
+                    style              = EXCLUDED.style,
+                    tags               = EXCLUDED.tags,
+                    bpm                = EXCLUDED.bpm,
+                    nationalite        = COALESCE(EXCLUDED.nationalite, tracks.nationalite),
+                    energie            = EXCLUDED.energie,
+                    annee              = COALESCE(EXCLUDED.annee, tracks.annee),
+                    key_note           = EXCLUDED.key_note,
+                    camelot            = EXCLUDED.camelot,
+                    danceabilite       = COALESCE(EXCLUDED.danceabilite, tracks.danceabilite),
+                    beats_confidence   = COALESCE(EXCLUDED.beats_confidence, tracks.beats_confidence),
+                    ticks              = COALESCE(EXCLUDED.ticks, tracks.ticks),
+                    key_strength       = COALESCE(EXCLUDED.key_strength, tracks.key_strength),
+                    dynamic_complexity = COALESCE(EXCLUDED.dynamic_complexity, tracks.dynamic_complexity),
+                    dissonance         = COALESCE(EXCLUDED.dissonance, tracks.dissonance),
+                    rms_edge_in        = COALESCE(EXCLUDED.rms_edge_in, tracks.rms_edge_in),
+                    rms_edge_out       = COALESCE(EXCLUDED.rms_edge_out, tracks.rms_edge_out),
+                    onset_rate_in      = COALESCE(EXCLUDED.onset_rate_in, tracks.onset_rate_in),
+                    onset_rate_out     = COALESCE(EXCLUDED.onset_rate_out, tracks.onset_rate_out),
+                    centroid_in        = COALESCE(EXCLUDED.centroid_in, tracks.centroid_in),
+                    centroid_out       = COALESCE(EXCLUDED.centroid_out, tracks.centroid_out),
+                    outro_cue_sec      = COALESCE(EXCLUDED.outro_cue_sec, tracks.outro_cue_sec),
+                    intro_calme        = CASE WHEN EXCLUDED.rms_edge_in IS NOT NULL THEN EXCLUDED.intro_calme ELSE tracks.intro_calme END,
+                    audio_hash         = COALESCE(EXCLUDED.audio_hash, tracks.audio_hash),
+                    source_type        = EXCLUDED.source_type,
+                    source_id          = COALESCE(EXCLUDED.source_id, tracks.source_id),
+                    is_available       = TRUE,
+                    disabled_reason    = NULL;
                 """,
                 (
                     meta["titre"], meta["artiste"], primary_style, ",".join(chosen_tags),
-                    calculated_bpm, nationality, energy, meta.get("annee"), "LeZero",
+                    calculated_bpm, nationality, energy, meta.get("annee"),
+                    "LeZero",
                     final_key["key_note"] if final_key else None,
                     final_key["camelot"] if final_key else None,
                     meta.get("danceabilite"),
+                    desc.get("beats_confidence"),
+                    ticks_json,
+                    desc.get("key_strength"),
+                    desc.get("dynamic_complexity"),
+                    desc.get("dissonance"),
+                    desc.get("rms_edge_in"),
+                    desc.get("rms_edge_out"),
+                    desc.get("onset_rate_in"),
+                    desc.get("onset_rate_out"),
+                    desc.get("centroid_in"),
+                    desc.get("centroid_out"),
+                    desc.get("outro_cue_sec"),
+                    bool(desc.get("intro_calme", False)),
                     meta.get("audio_hash"),
                     meta.get("source_type", "local"),
                     meta.get("source_id"),
@@ -840,8 +928,16 @@ def print_banner():
 )
 @click.option(
     "--youtube-archive",
-    default=None,
+    default=os.path.join(BASE_DIR, "media", ".youtube_archive.txt"),
+    show_default=True,
     help="Fichier archive yt-dlp pour ignorer les vidéos déjà téléchargées.",
+)
+@click.option(
+    "--youtube-format",
+    type=click.Choice(["raw", "mp3", "flac", "wav", "ogg"], case_sensitive=False),
+    default="raw",
+    show_default=True,
+    help="Format de téléchargement yt-dlp ('raw' recommandé pour éviter un double encodage MP3).",
 )
 @click.option(
     "--youtube-limit",
@@ -857,6 +953,7 @@ def run_pipeline(
     duplicates_dir: str,
     youtube_url: Optional[str],
     youtube_archive: Optional[str],
+    youtube_format: str,
     youtube_limit: Optional[int],
 ):
     """Pipeline d'ingestion du Maître — modes : musique | jingle | fx."""
@@ -875,12 +972,14 @@ def run_pipeline(
             download_youtube_playlist(
                 url=youtube_url,
                 output_dir=source_dir,
+                audio_format=youtube_format.lower(),
                 download_archive=youtube_archive,
                 playlist_end=youtube_limit,
                 skip_video_ids=known_yt_ids,
             )
         except ImportError:
             sys.exit(1)
+
     dest_map = {
         "musique": os.path.join(BASE_DIR, "media", "music"),
         "jingle": os.path.join(BASE_DIR, "media", "jingles"),

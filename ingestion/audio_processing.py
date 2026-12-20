@@ -8,12 +8,14 @@ Gère :
 - Le calcul de la clé harmonique (essentia / librosa) + conversion Camelot Wheel
 - La mise en quarantaine des fichiers corrompus
 """
+
 import hashlib
 import os
 import shutil
 import subprocess
 from datetime import datetime
 from typing import Dict, Optional, Tuple
+
 try:
     import mutagen
     from mutagen.easyid3 import EasyID3
@@ -105,7 +107,6 @@ def compute_audio_hash(file_path: str) -> Optional[str]:
     """
     if not os.path.exists(file_path):
         return None
-
     cmd = [
         "ffmpeg", "-v", "error", "-i", file_path,
         "-map", "0:a", "-f", "s16le", "-ac", "2", "-ar", "44100", "-",
@@ -222,7 +223,6 @@ def extract_metadata(file_path: str) -> dict:
                     meta["existing_bpm"] = float(bpm_val)
                 except ValueError:
                     pass
-
     except Exception as e:
         print(f"[Avertissement] Erreur d'analyse des tags mutagen : {e}")
 
@@ -236,7 +236,6 @@ def extract_metadata(file_path: str) -> dict:
 # ==============================================================================
 # CLÉ HARMONIQUE — TABLE CAMELOT WHEEL (source de vérité, pure Python)
 # ==============================================================================
-
 # Mapping note_standardisée (key essentia/librosa) → code Camelot
 # Majeur = suffixe B, Mineur = suffixe A
 # Les enharmonies (Gb=F#, Db=C#, Ab=G#, Bb=A#) sont toutes couvertes.
@@ -279,13 +278,12 @@ def _ks_detect_key(chroma_mean) -> str:
 
     Args:
         chroma_mean: Itérable de 12 valeurs (énergie par demi-ton, C=0 … B=11).
+
     Returns:
         Chaîne normalisée ex: "A minor", "C major".
     """
     import numpy as np
-
     chroma = np.array(chroma_mean, dtype=float)
-
     best_key = "C major"
     best_corr = -999.0
 
@@ -293,11 +291,9 @@ def _ks_detect_key(chroma_mean) -> str:
         # Rotation du profil pour tester chaque tonique
         maj_profile = np.roll(_KS_MAJOR, shift)
         min_profile = np.roll(_KS_MINOR, shift)
-
         # Coefficient de corrélation de Pearson
         corr_maj = float(np.corrcoef(chroma, maj_profile)[0, 1])
         corr_min = float(np.corrcoef(chroma, min_profile)[0, 1])
-
         note = _NOTE_NAMES[shift]
         if corr_maj > best_corr:
             best_corr = corr_maj
@@ -312,7 +308,6 @@ def _ks_detect_key(chroma_mean) -> str:
 def calculate_key(file_path: str) -> Optional[Dict[str, str]]:
     """
     Calcule la clé harmonique d'un fichier audio et retourne le code Camelot Wheel.
-
     Stratégie de détection (par ordre de priorité) :
       1. essentia.KeyExtractor (Linux/prod) — précision élevée
       2. librosa + Krumhansl-Schmuckler (cross-platform) — bonne précision
@@ -342,14 +337,11 @@ def calculate_key(file_path: str) -> Optional[Dict[str, str]]:
         try:
             import librosa
             import numpy as np
-
             # Chargement mono, durée limitée à 90s pour la performance
             y, sr = librosa.load(file_path, sr=22050, mono=True, duration=90.0)
-
             # Chromagramme CQT (meilleure résolution pour la tonalité)
             chroma = librosa.feature.chroma_cqt(y=y, sr=sr, bins_per_octave=36)
             chroma_mean = chroma.mean(axis=1)   # Vecteur de 12 valeurs
-
             key_note = _ks_detect_key(chroma_mean)
         except ImportError:
             pass
@@ -384,11 +376,9 @@ def calculate_bpm(file_path: str, fallback_bpm: Optional[float] = None) -> float
         samplerate = 44100
         win_s = 512
         hop_s = 512
-
         s = aubio.source(file_path, samplerate, hop_s)
         samplerate = s.samplerate
         o = aubio.tempo("default", win_s, hop_s, samplerate)
-
         # Liste des positions de temps
         beats = []
         total_frames = 0
@@ -401,7 +391,6 @@ def calculate_bpm(file_path: str, fallback_bpm: Optional[float] = None) -> float
             total_frames += read
             if read < hop_s:
                 break
-
         bpm = o.get_bpm()
         if bpm and bpm > 40 and bpm < 250:
             return round(float(bpm), 1)
@@ -439,7 +428,6 @@ def calculate_danceability(file_path: str) -> Optional[float]:
     """
     if not os.path.exists(file_path):
         return None
-
     try:
         import essentia.standard as es
         loader = es.MonoLoader(filename=file_path, sampleRate=44100)
@@ -569,6 +557,142 @@ def extract_essentia_descriptors(file_path: str, bpm_hint: Optional[float] = Non
     return result
 
 
+def analyze_music_audio(file_path: str, fallback_bpm: Optional[float] = None) -> Dict[str, object]:
+    """
+    Analyse audio complète en UNE SEULE passe Essentia (MonoLoader unique).
+    Extrait : calculated_bpm, key_result, danceabilite et les descripteurs
+    globaux/de bordure utilisés par arc_engine, match_matrix et transitions.
+    Fallback automatique sur aubio / librosa si Essentia n'est pas installé.
+    """
+    descriptors: Dict[str, object] = {
+        "beats_confidence": None,
+        "ticks": None,
+        "key_strength": None,
+        "dynamic_complexity": None,
+        "dissonance": None,
+        "rms_edge_in": None,
+        "rms_edge_out": None,
+        "onset_rate_in": None,
+        "onset_rate_out": None,
+        "centroid_in": None,
+        "centroid_out": None,
+        "outro_cue_sec": None,
+        "intro_calme": False,
+    }
+    output: Dict[str, object] = {
+        "calculated_bpm": None,
+        "key_result": None,
+        "danceabilite": None,
+        "descriptors": descriptors,
+    }
+    if not os.path.exists(file_path):
+        output["calculated_bpm"] = calculate_bpm(file_path, fallback_bpm=fallback_bpm)
+        return output
+
+    try:
+        import numpy as np
+        import essentia.standard as es
+    except ImportError:
+        output["calculated_bpm"] = calculate_bpm(file_path, fallback_bpm=fallback_bpm)
+        output["key_result"] = calculate_key(file_path)
+        return output
+
+    try:
+        sr = 44100
+        audio = es.MonoLoader(filename=file_path, sampleRate=sr)()
+        duration = _measure_duration_sec(audio, sr)
+        if duration <= 0:
+            output["calculated_bpm"] = fallback_bpm or 120.0
+            return output
+
+        # 1. Rythme, ticks & confiance
+        bpm, ticks, beats_confidence, _, _ = es.RhythmExtractor2013(method="multifeature")(audio)
+        if bpm and 40.0 < bpm < 250.0:
+            output["calculated_bpm"] = round(float(bpm), 1)
+        elif fallback_bpm and 40.0 < fallback_bpm < 250.0:
+            output["calculated_bpm"] = round(float(fallback_bpm), 1)
+        else:
+            output["calculated_bpm"] = 120.0
+        descriptors["beats_confidence"] = round(float(beats_confidence), 4)
+        descriptors["ticks"] = [round(float(t), 4) for t in ticks]
+
+        # 2. Clé harmonique & force
+        key, scale, key_strength = es.KeyExtractor()(audio)
+        key_note = f"{key} {scale}"
+        camelot = _note_to_camelot(key_note)
+        if camelot:
+            output["key_result"] = {"key_note": key_note, "camelot": camelot}
+        descriptors["key_strength"] = round(float(key_strength), 4)
+
+        # 3. Dansabilité
+        danceability_val, _ = es.Danceability()(audio)
+        output["danceabilite"] = round(min(1.0, max(0.0, float(danceability_val) / 3.0)), 2)
+
+        # 4. Complexité dynamique & dissonance
+        dyn_complexity, _ = es.DynamicComplexity()(audio)
+        descriptors["dynamic_complexity"] = round(float(dyn_complexity), 4)
+        spectrum_algo = es.Spectrum()
+        windowing = es.Windowing(type="hann")
+        spectral_peaks = es.SpectralPeaks()
+        dissonance_algo = es.Dissonance()
+        diss_vals = []
+        for frame in es.FrameGenerator(audio, frameSize=2048, hopSize=1024):
+            freqs, mags = spectral_peaks(spectrum_algo(windowing(frame)))
+            if len(freqs) > 0:
+                diss_vals.append(float(dissonance_algo(freqs, mags)))
+        if diss_vals:
+            descriptors["dissonance"] = round(float(np.mean(diss_vals)), 4)
+
+        # 5. Descripteurs de bordure (fenêtre 4 mesures) & fin utile (-24 dBFS)
+        eff_bpm = float(output["calculated_bpm"] or 120.0)
+        four_bars_sec = min(duration / 2.0, max(3.0, (60.0 / eff_bpm) * 16.0))
+        win_samples = int(four_bars_sec * sr)
+
+        fade_threshold = 10.0 ** (-24.0 / 20.0)
+        outro_cue_sec = duration
+        hop = int(0.1 * sr)
+        for end_idx in range(len(audio), 0, -hop):
+            start_idx = max(0, end_idx - hop)
+            chunk = audio[start_idx:end_idx]
+            if len(chunk) > 0 and float(np.sqrt(np.mean(np.square(chunk)))) >= fade_threshold:
+                outro_cue_sec = end_idx / float(sr)
+                break
+        descriptors["outro_cue_sec"] = round(outro_cue_sec, 3)
+
+        seg_in = audio[:win_samples]
+        out_end = int(outro_cue_sec * sr)
+        out_start = max(0, out_end - win_samples)
+        seg_out = audio[out_start:out_end]
+
+        def _segment_features(seg):
+            if len(seg) < 2048:
+                return None, None, None
+            rms_val = float(es.RMS()(seg))
+            onset_rate, _ = es.OnsetRate()(seg)
+            c_vals = [float(es.Centroid()(spectrum_algo(windowing(f)))) for f in es.FrameGenerator(seg, frameSize=2048, hopSize=1024)]
+            centroid_val = float(np.mean(c_vals)) if c_vals else None
+            return round(rms_val, 5), round(float(onset_rate), 4), (round(centroid_val, 4) if centroid_val is not None else None)
+
+        rms_in, onset_in, cent_in = _segment_features(seg_in)
+        rms_out, onset_out, cent_out = _segment_features(seg_out)
+        descriptors["rms_edge_in"] = rms_in
+        descriptors["rms_edge_out"] = rms_out
+        descriptors["onset_rate_in"] = onset_in
+        descriptors["onset_rate_out"] = onset_out
+        descriptors["centroid_in"] = cent_in
+        descriptors["centroid_out"] = cent_out
+
+        if rms_in is not None and onset_in is not None:
+            descriptors["intro_calme"] = bool(rms_in < 0.08 and onset_in < 1.5)
+    except Exception:
+        if output["calculated_bpm"] is None:
+            output["calculated_bpm"] = calculate_bpm(file_path, fallback_bpm=fallback_bpm)
+        if output["key_result"] is None:
+            output["key_result"] = calculate_key(file_path)
+
+    return output
+
+
 def analyze_short_audio(file_path: str) -> Dict[str, object]:
     """
     Analyse Essentia commune pour les jingles et FX (Lot 3).
@@ -590,7 +714,6 @@ def analyze_short_audio(file_path: str) -> Dict[str, object]:
     try:
         import numpy as np
         import essentia.standard as es
-
         sr = 44100
         audio = es.MonoLoader(filename=file_path, sampleRate=sr)()
         if len(audio) >= 2048:
@@ -599,7 +722,6 @@ def analyze_short_audio(file_path: str) -> Dict[str, object]:
             c_vals = [float(es.Centroid()(spectrum_algo(windowing(f)))) for f in es.FrameGenerator(audio, frameSize=2048, hopSize=1024)]
             if c_vals:
                 result["spectral_centroid"] = round(float(np.mean(c_vals)), 4)
-
             # Heuristique simple voix vs musique (zcr / beat confidence)
             _, _, beats_conf, _, _ = es.RhythmExtractor2013(method="multifeature")(audio)
             has_music = float(beats_conf) >= 0.4

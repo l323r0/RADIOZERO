@@ -102,13 +102,7 @@ def main():
     create_mp3_file(os.path.join(jingles_dir, "emergency.mp3"), duration_sec=5.0)
     create_audible_wav_file(os.path.join(jingles_dir, "emergency.wav"), duration_sec=5.0, base_freq=880.0)
 
-    # 3. Transitions Live FX
-    create_mp3_file(os.path.join(fx_dir, "in_live.mp3"), duration_sec=2.0)
-    create_mp3_file(os.path.join(fx_dir, "out_live.mp3"), duration_sec=2.0)
-    create_audible_wav_file(os.path.join(fx_dir, "in_live.wav"), duration_sec=2.0, base_freq=659.25)
-    create_audible_wav_file(os.path.join(fx_dir, "out_live.wav"), duration_sec=2.0, base_freq=329.63)
-
-    # 4. Catalogue musical de test (différents BPMs et Styles)
+    # 3. Catalogue musical de test (différents BPMs et Styles)
     tracks_config = [
         ("track_01_electro_124bpm", 15.0, 130.81),   # Do3
         ("track_02_electro_128bpm", 15.0, 146.83),   # Ré3

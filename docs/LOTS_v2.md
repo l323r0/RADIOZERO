@@ -38,23 +38,26 @@ LOTS   :  L1(✔) ─► L2(✔) ─► L3(◐) ─► L4(◐) ─► L5(✔) �
 ### Lot 4 · Moteur `Prochain Son (Arc X=3)` & Mise en ligne Bêta 1 — `◐`
 
 - **Acquis** :
-  - `backend/app/services/arc_engine.py` : `algo_prochain_son` (`Beam Search X=3`, `W=8`, `TOP_K=40`, asymétrie `65/35 → 50/50 → 35/65`, `BONUS_ECART_CULT` / `BONUS_NOUVEAUTE` +20%, repli 3 niveaux, Softmax Top-3, mode Dérive `alpha=0`, `compute_t_calc_sec`).
-  - Branché dans `scoring.py` (`select_next_track_arc`) et `api/v1/liquidsoap.py`.
+  - `backend/app/services/arc_engine.py` : `algo_prochain_son` (`Beam Search X=3`, `W=8`, `TOP_K=40`, asymétrie `65/35 → 50/50 → 35/65`, repli 3 niveaux, Softmax Top-3, mode Dérive `alpha=0`); ajustements culturels, nouveauté et fatigue des tags appliqués comme multiplicateur du score.
+  - `backend/app/services/scoring.py` : intégration d'Arc, contrôle JIT limité à `B1`, recalcul après disqualification d'un fichier manquant; les préférences votes/créneau alimentent l'intention.
+  - `backend/app/api/v1/liquidsoap.py` : `/next` réserve le titre jusqu'à `/started`; `/started` déduplique l'historique, libère sa réservation et protège la piste active contre les notifications retardées.
 - **Reste** : déploiement **Raspberry Pi (ARM64)** + Tailscale et écoute continue `> 2h` sur catalogue réel.
 
 ### Lot 5 · Console Maître Minimale & `on_master_skip()` — `✔`
 
 - **Acquis** :
-  - `backend/app/api/v1/master.py` : `GET /status`, `POST /skip` (`T-0` + `hard_cut_fx: true`), triggers manuels `fx` / `jingle` (`X-Api-Token`).
+  - `backend/app/api/v1/master.py` : `GET /status`, `POST /skip` (demande de skip à Liquidsoap; le titre suivant est choisi par `/liquidsoap/next`), déclenchement manuel FX mis en file Liquidsoap à la prochaine frontière de piste.
+  - `backend/app/services/liquidsoap_control.py` : contrôle des fichiers FX et accusé de réception de `manual_fx.push` / `transition_fx.push`.
   - `frontend/src/components/AdminConsole.vue` + fallback SPA `frontend/nginx.conf` (`/admin` accessible).
-- **Validation** : API & vue `/admin` opérationnelles ; reste à ingérer les MP3 FX dédiés au skip.
+- **Validation** : le retour API confirme une mise en file, pas seulement une notification WebSocket ; un FX absent ou un échec Liquidsoap est signalé.
 
 ### Lot 6 · `Prochaine Transition` & `Prochain Jingle` + Worker FFmpeg `T-15s` — `◐`
 
 - **Acquis** :
-  - `backend/app/services/transitions.py` : `algo_prochaine_transition` (fenêtre 2 mesures, fallback `CROSSFADE_SIMPLE`) + `algo_prochain_jingle` (proba `1/3`, `COOLDOWN_JINGLE`, `BETWEEN_A_B1` / `DUCKING_B1`).
-  - `backend/app/services/render_worker.py` : pré-rendu FFmpeg asynchrone `T-15s` + Watchdog `T-5s`.
-- **Reste** : brancher `transitions.py` + `render_worker.py` dans `docker/liquidsoap/radio.liq` et tester la bascule Watchdog en conditions réelles.
+  - `backend/app/services/transitions.py` : sélection probabiliste d'un FX disponible pour la transition, avec fallback `CROSSFADE_SIMPLE`.
+  - `backend/app/api/v1/liquidsoap.py` : met en file le FX de transition avant le titre réservé; les FX `transition_up` / `transition_down` seulement sont candidats.
+  - `docker/liquidsoap/radio.liq` : lit les files `manual_fx` puis `transition_fx` entre les titres, sans interrompre une piste en cours.
+- **Reste** : pré-rendu FFmpeg `T-15s` et Watchdog `T-5s` de `render_worker.py` non intégrés ; le bêta joue le clip FX source dans sa durée native comme pont entre deux titres.
 
 ---
 

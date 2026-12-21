@@ -16,8 +16,8 @@ Webradio libre, participative et algorithmique (**Liquidsoap**, **Icecast 2**, *
 
 ## Architecture clé
 
-- **`backend/app/services/`** : `match_matrix.py` (`M[N,N]` `float32` en RAM), `arc_engine.py` (`Beam Search X=3`, Softmax Top-3), `transitions.py` (`2 mesures`, jingles `1/3`), `render_worker.py` (FFmpeg `T-15s` + Watchdog `T-5s`), `scoring.py` (pont Arc + garde-fou JIT + V1).
-- **`backend/app/api/v1/`** : `liquidsoap.py` (`/next`), `master.py` (`/master/skip`, `/status`, triggers FX/jingle), `votes.py` (cookie `radio_sid`, hash IP quotidien, `calc_dissensus`), `creneaux.py` (`Capability URL`, `calc_alpha`), `radio.py`, `websockets.py`.
+- **`backend/app/services/`** : `match_matrix.py` (`M[N,N]` `float32` en RAM, rafraîchie si le catalogue actif ou ses métadonnées changent), `arc_engine.py` (`Beam Search X=3`, Softmax Top-3), `transitions.py` (`2 mesures`, jingles `1/3`), `render_worker.py` (FFmpeg `T-15s` + Watchdog `T-5s`), `scoring.py` (pont Arc + garde-fou JIT + V1).
+- **`backend/app/api/v1/`** : `liquidsoap.py` (`/next` réserve le prochain titre jusqu'à `/started` et signale les échecs HTTP au secours Liquidsoap; `/started` est idempotent et protège l'état actif des notifications reçues hors ordre), `master.py` (`/master/skip` commande Liquidsoap, `/status`, triggers FX/jingle), `votes.py` (cookie `radio_sid`, hash IP quotidien, `calc_dissensus`), `creneaux.py` (`Capability URL`, `calc_alpha`), `radio.py`, `websockets.py`.
 - **`frontend/src/`** : `App.vue` (`MODE FULL / ÉCO`, drawers `HISTORIQUE` / `INFLUENCER`, 21 tags), `components/AdminConsole.vue` (`/admin`), `nginx.conf` (fallback SPA).
 - **`ingestion/`** : `ingest.py`, `audio_processing.py` (`44.1 kHz`, `-18 LUFS / -1.5 dBTP`, extracteurs Essentia 4 mesures + jingles/FX), `tags_reference.py` (**21 tags** minuscules), `youtube_downloader.py`.
 - **`scripts/init-db.sql`** : schéma complet prêt à repartir de zéro.
@@ -57,6 +57,5 @@ python tests/smoke_test.py                   # Suite globale (140 vérifications
 ```
 
 ## Documentation
-- [`docs/MANIFESTE.md`](docs/MANIFESTE.md) — Vision produit, DA, règles utilisateurs & UI
-- [`docs/ALGORITHMES.md`](docs/ALGORITHMES.md) — Spécification des algorithmes & orchestrateur
-- [`docs/LOTS.md`](docs/LOTS.md) — Roadmap de déploiement (Lots 1 à 14)
+- Versions initiales conservées : [`docs/MANIFESTE.md`](docs/MANIFESTE.md), [`docs/ALGORITHMES.md`](docs/ALGORITHMES.md), [`docs/LOTS.md`](docs/LOTS.md)
+- Versions actualisées : [`docs/MANIFESTE_v2.md`](docs/MANIFESTE_v2.md), [`docs/ALGORITHMES_v2.md`](docs/ALGORITHMES_v2.md), [`docs/LOTS_v2.md`](docs/LOTS_v2.md)

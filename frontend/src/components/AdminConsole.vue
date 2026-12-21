@@ -17,7 +17,7 @@
     </div>
 
     <div class="row">
-      <button class="skip-btn" @click="triggerSkip">⏭ Skip immédiat (T-0 + HARD_CUT_FX)</button>
+      <button class="skip-btn" @click="triggerSkip">⏭ Skip immédiat</button>
     </div>
 
     <div class="row">
@@ -37,7 +37,7 @@ import { ref } from 'vue'
 const token = ref(localStorage.getItem('radio_master_token') || '')
 const status = ref(null)
 const message = ref('')
-const fxId = ref(1)
+const fxId = ref(3)
 const jingleId = ref(1)
 
 const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:8080/api/v1'
@@ -67,7 +67,8 @@ async function triggerSkip() {
     const res = await fetch(`${apiBase}/master/skip`, { method: 'POST', headers: headers() })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     const data = await res.json()
-    message.value = `Skip → ${data.track.artiste} - ${data.track.titre} (fallback=${data.arc.fallback_level})`
+    if (data.status !== 'skip_requested') throw new Error('Réponse de skip inattendue')
+    message.value = 'Skip demandé à Liquidsoap; le prochain titre sera affiché à son démarrage.'
     await loadStatus()
   } catch (err) {
     message.value = `Erreur skip : ${err.message}`
@@ -80,7 +81,7 @@ async function triggerFx() {
     const res = await fetch(`${apiBase}/master/fx/${fxId.value}`, { method: 'POST', headers: headers() })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     const data = await res.json()
-    message.value = `FX déclenché : ${data.name}`
+    message.value = `FX mis en file pour la prochaine transition : ${data.name}`
   } catch (err) {
     message.value = `Erreur FX : ${err.message}`
   }

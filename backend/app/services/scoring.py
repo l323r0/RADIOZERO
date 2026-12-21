@@ -150,7 +150,7 @@ def compute_v1_score(
 async def select_next_track_v1(session: AsyncSession) -> Optional[Track]:
     """
     Sélectionne la prochaine piste à diffuser selon l'algorithme V1.
-    Met à jour la base de données (last_played_date et play_history).
+    L'historique de diffusion est enregistré lorsque la piste démarre réellement.
     """
     # asyncpg exige des datetimes naïfs pour TIMESTAMP WITHOUT TIME ZONE
     now_naive = datetime.utcnow()
@@ -229,18 +229,11 @@ async def select_next_track_v1(session: AsyncSession) -> Optional[Track]:
         f"Artiste: {best_breakdown.get('artist_score', 0.0)}]"
     )
 
-    # 6. Persistance du choix avec datetime naïf (UTC)
-    winner.last_played_date = now_naive
+    # 6. Mise à jour de la dernière vérification du fichier
     winner.last_checked_at = now_naive
     if winner.disabled_reason == "file_missing":
         winner.disabled_reason = None
-    history_entry = PlayHistory(
-        track_id=winner.id,
-        played_at=now_naive,
-        target_energy=float(winner.energie),
-        total_votes=0,
-    )
-    session.add(history_entry)
+    session.add(winner)
     await session.commit()
     await session.refresh(winner)
 
@@ -252,11 +245,13 @@ async def select_next_track_arc(
     alpha: float = 0.0,
     target_energy: Optional[float] = None,
     target_tags: Optional[Set[str]] = None,
+    slot_tags: Optional[Set[str]] = None,
 ) -> Optional[Tuple[Track, object]]:
     """
     Sélectionne la prochaine piste via le moteur Arc X=3 (Lot 4).
-    Conserve le garde-fou Just-In-Time (file_missing) et met à jour
-    play_count, last_played_date et play_history.
+    Conserve le garde-fou Just-In-Time (file_missing) en recalculant la
+    trajectoire après chaque candidat invalide. Les compteurs et l'historique
+    sont mis à jour lorsque la piste démarre réellement.
     """
     from app.services.arc_engine import algo_prochain_son
     from app.services.match_matrix import match_matrix
@@ -264,7 +259,7 @@ async def select_next_track_arc(
     now_naive = datetime.utcnow()
     last_track = await get_last_played_track(session)
 
-    # Comptage des artistes sur les 15 derniers titres
+    # Comptage des artistes sur les 15 derniers titres et les 7 plus récents
     recent_q = (
         select(Track.artiste)
         .join(PlayHistory, PlayHistory.track_id == Track.id)
@@ -273,10 +268,13 @@ async def select_next_track_arc(
     )
     recent_res = await session.execute(recent_q)
     recent_artists_count = {}
-    for artiste in recent_res.scalars().all():
+    recent_artists_short_count = {}
+    for index, artiste in enumerate(recent_res.scalars().all()):
         key = str(artiste or "").strip().lower()
         if key and key != "inconnu":
             recent_artists_count[key] = recent_artists_count.get(key, 0) + 1
+            if index < 7:
+                recent_artists_short_count[key] = recent_artists_short_count.get(key, 0) + 1
 
     stmt = select(Track).where(Track.activ.is_(True), Track.is_available.is_(True))
     result = await session.execute(stmt)
@@ -284,48 +282,54 @@ async def select_next_track_arc(
     if not candidates:
         return None
 
-    if match_matrix.size == 0:
-        match_matrix.build(candidates)
-
-    arc_res = algo_prochain_son(
-        current_track=last_track,
-        candidates=candidates,
-        now=now_naive,
-        recent_artists=recent_artists_count,
-        alpha=alpha,
-        target_energy=target_energy,
-        target_tags=target_tags,
-        matrix=match_matrix,
-    )
-    if not arc_res.trajectoire:
-        return None
+    matrix_tracks = candidates
+    if last_track is not None and all(track.id != last_track.id for track in candidates):
+        matrix_tracks = [*candidates, last_track]
+    if not match_matrix.matches_catalog(matrix_tracks):
+        match_matrix.build(matrix_tracks)
 
     winner: Optional[Track] = None
-    for candidate in arc_res.trajectoire:
+    arc_res = None
+    remaining_candidates = candidates
+    while remaining_candidates:
+        arc_res = algo_prochain_son(
+            current_track=last_track,
+            candidates=remaining_candidates,
+            now=now_naive,
+            recent_artists=recent_artists_count,
+            recent_artists_short=recent_artists_short_count,
+            alpha=alpha,
+            target_energy=target_energy,
+            target_tags=target_tags,
+            slot_tags=slot_tags,
+            matrix=match_matrix,
+        )
+        if not arc_res.trajectoire:
+            await session.commit()
+            return None
+
+        candidate = arc_res.trajectoire[0]
         if check_track_file_exists(candidate.path):
             winner = candidate
             break
+
         candidate.is_available = False
         candidate.disabled_reason = "file_missing"
         candidate.last_checked_at = now_naive
         session.add(candidate)
+        remaining_candidates = [
+            track for track in remaining_candidates if track.id != candidate.id
+        ]
 
-    if not winner:
+    if winner is None or arc_res is None:
         await session.commit()
         return None
 
-    winner.last_played_date = now_naive
     winner.last_checked_at = now_naive
-    winner.play_count = (winner.play_count or 0) + 1
     if winner.disabled_reason == "file_missing":
         winner.disabled_reason = None
 
-    session.add(PlayHistory(
-        track_id=winner.id,
-        played_at=now_naive,
-        target_energy=float(target_energy if target_energy is not None else winner.energie),
-        total_votes=0,
-    ))
+    session.add(winner)
     await session.commit()
     await session.refresh(winner)
 

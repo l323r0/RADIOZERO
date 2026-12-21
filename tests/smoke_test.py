@@ -726,8 +726,6 @@ def test_seed_media_files():
     media_dir = os.path.join(PROJECT_ROOT, "media")
     critical_files = [
         "jingles/emergency.mp3",
-        "fx/in_live.mp3",
-        "fx/out_live.mp3",
     ]
     for rel in critical_files:
         full = os.path.join(media_dir, rel)

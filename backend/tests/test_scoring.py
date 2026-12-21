@@ -101,6 +101,264 @@ def test_scoring():
     print("SUCCESS: Toutes les regles de scoring V1 sont validees avec succes.")
 
 
+def test_empty_slot_tags_do_not_dilute_audience_intent():
+    import os
+    import sys
+    from types import SimpleNamespace
+
+    backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+
+    from app.services.arc_engine import _blended_intent_score, _intent_score
+
+    audience_favorite = SimpleNamespace(energie=5, tags="house")
+    public_score = _intent_score(audience_favorite, 5.0, {"house"})
+    blended_score = _blended_intent_score(
+        audience_favorite, 0.7, 5.0, {"house"}, set()
+    )
+    assert blended_score == public_score
+
+    print("SUCCESS: Un créneau sans tags ne réduit pas le poids de l'intention publique.")
+
+
+def test_arc_tag_fatigue_penalizes_repeated_non_voted_tags():
+    import os
+    import sys
+    from types import SimpleNamespace
+
+    backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+
+    from app.services.arc_engine import (
+        BONUS_ECART_CULT,
+        BONUS_NOUVEAUTE,
+        MALUS_FATIGUE_TAG,
+        _branch_score_multiplier,
+        algo_prochain_son,
+    )
+    from app.services.match_matrix import MatchMatrix
+
+    branch = [
+        SimpleNamespace(style="House", nationalite=None, play_count=10, tags="house,disco"),
+        SimpleNamespace(style="House", nationalite=None, play_count=10, tags="house,rap"),
+        SimpleNamespace(style="House", nationalite=None, play_count=10, tags="jazz"),
+    ]
+
+    assert _branch_score_multiplier(branch) == 1.0 + MALUS_FATIGUE_TAG
+    assert _branch_score_multiplier(branch, {"house"}) == 1.0
+    assert _branch_score_multiplier(branch, {"HOUSE"}) == 1.0
+
+    unique_tags_branch = [
+        SimpleNamespace(style="House", nationalite=None, play_count=10, tags="house"),
+        SimpleNamespace(style="House", nationalite=None, play_count=10, tags="disco"),
+        SimpleNamespace(style="House", nationalite=None, play_count=10, tags="jazz"),
+    ]
+    assert _branch_score_multiplier(unique_tags_branch) == 1.0
+
+    rewarded_branch = [
+        SimpleNamespace(style="House", nationalite=None, play_count=2, tags="house"),
+        SimpleNamespace(style="Disco", nationalite=None, play_count=10, tags="disco"),
+        SimpleNamespace(style="Rock", nationalite=None, play_count=10, tags="rock"),
+    ]
+    assert _branch_score_multiplier(rewarded_branch) == (
+        1.0 + BONUS_ECART_CULT + BONUS_NOUVEAUTE
+    )
+
+    class FlatMatrix(MatchMatrix):
+        def get(self, track_a_id, track_b_id):
+            return 0.8
+
+    candidates = [
+        SimpleNamespace(
+            id=track_id,
+            style=f"Style {track_id}",
+            nationalite=None,
+            play_count=10,
+            tags=f"tag{track_id}",
+            last_played_date=None,
+        )
+        for track_id in range(1, 6)
+    ]
+    result = algo_prochain_son(
+        current_track=None,
+        candidates=candidates,
+        now=datetime(2026, 1, 1, 12, 0),
+        matrix=FlatMatrix(),
+    )
+    unadjusted_score = 0.5 + (0.5 * 0.8 + 0.5 * 0.5) + (0.35 * 0.8 + 0.65 * 0.5)
+    assert result.score == round(
+        unadjusted_score * (1.0 + BONUS_ECART_CULT), 4
+    )
+    print("SUCCESS: Arc applique un multiplicateur aux ajustements de trajectoire.")
+
+
+def test_match_matrix_detects_catalog_changes():
+    import os
+    import sys
+
+    backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+
+    from app.services.match_matrix import MatchMatrix
+
+    first = MockTrack(id=1, titre="First", artiste="Artist A", style="House", bpm=120.0)
+    second = MockTrack(id=2, titre="Second", artiste="Artist B", style="House", bpm=120.0)
+    matrix = MatchMatrix()
+    matrix.build([first, second])
+
+    assert matrix.matches_catalog([second, first])
+    original_match = matrix.get(first.id, second.id)
+
+    second.bpm = 180.0
+    assert not matrix.matches_catalog([first, second])
+    matrix.add_or_update(second)
+    assert matrix.matches_catalog([first, second])
+    assert matrix.get(first.id, second.id) != original_match
+
+    third = MockTrack(id=3, titre="Third", artiste="Artist C", style="Rock", bpm=95.0)
+    assert not matrix.matches_catalog([first, second, third])
+    matrix.build([first, second, third])
+    assert matrix.matches_catalog([first, second, third])
+    assert not matrix.matches_catalog([first, second])
+
+    print("SUCCESS: La matrice détecte les changements de catalogue et de métadonnées.")
+
+
+def test_next_selection_failures_are_not_success_paths():
+    import asyncio
+    import os
+    import sys
+    from unittest.mock import AsyncMock, patch
+
+    backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+
+    from fastapi import HTTPException
+    from app.api.v1 import liquidsoap
+
+    class FakeRedis:
+        async def get(self, key):
+            return None
+
+    async def verify():
+        with (
+            patch.object(
+                liquidsoap,
+                "get_selection_context",
+                new=AsyncMock(return_value=(0.0, None, set(), set())),
+            ),
+            patch.object(
+                liquidsoap,
+                "select_next_track_arc",
+                new=AsyncMock(return_value=None),
+            ),
+        ):
+            try:
+                await liquidsoap.get_next_track(
+                    x_api_token=None, session=None, redis=FakeRedis()
+                )
+            except HTTPException as error:
+                assert error.status_code == 503
+            else:
+                raise AssertionError("Une sélection vide doit renvoyer HTTP 503.")
+
+        with patch.object(
+            liquidsoap,
+            "get_selection_context",
+            new=AsyncMock(side_effect=RuntimeError("selection failed")),
+        ):
+            try:
+                await liquidsoap.get_next_track(
+                    x_api_token=None, session=None, redis=FakeRedis()
+                )
+            except RuntimeError as error:
+                assert str(error) == "selection failed"
+            else:
+                raise AssertionError("Une erreur de sélection ne doit pas devenir un succès.")
+
+    asyncio.run(verify())
+    print("SUCCESS: /next expose les échecs au lieu de renvoyer un faux chemin valide.")
+
+
+def test_next_selection_is_reserved_until_started():
+    import asyncio
+    import os
+    import sys
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+
+    from app.api.v1 import liquidsoap
+
+    class FakeRedis:
+        def __init__(self):
+            self.values = {}
+
+        async def get(self, key):
+            await asyncio.sleep(0)
+            return self.values.get(key)
+
+        async def set(self, key, value, ex=None, nx=False):
+            await asyncio.sleep(0)
+            if nx and key in self.values:
+                return False
+            self.values[key] = value
+            return True
+
+        async def eval(self, script, numkeys, *args):
+            keys = args[:numkeys]
+            values = args[numkeys:]
+            if numkeys == 1:
+                key = keys[0]
+                if self.values.get(key) == values[0]:
+                    del self.values[key]
+                    return 1
+                return 0
+            current_key, reservation_key = keys
+            track_id, path = values
+            self.values[current_key] = track_id
+            if self.values.get(reservation_key) == path:
+                del self.values[reservation_key]
+            return 1
+
+    async def verify():
+        redis = FakeRedis()
+        track_a = SimpleNamespace(id=1, titre="A", path="/audio/a.mp3")
+        track_b = SimpleNamespace(id=2, titre="B", path="/audio/b.mp3")
+        arc_result = SimpleNamespace(score=0.8, fallback_level=0, hard_cut_fx=False)
+        select_track = AsyncMock(side_effect=[(track_a, arc_result), (track_b, arc_result)])
+        load_context = AsyncMock(return_value=(0.0, None, set(), set()))
+
+        with (
+            patch.object(liquidsoap, "get_selection_context", new=load_context),
+            patch.object(liquidsoap, "select_next_track_arc", new=select_track),
+            patch.object(liquidsoap, "check_track_file_exists", return_value=True),
+        ):
+            first, second = await asyncio.gather(
+                liquidsoap.get_next_track(x_api_token=None, session=None, redis=redis),
+                liquidsoap.get_next_track(x_api_token=None, session=None, redis=redis),
+            )
+            third = await liquidsoap.get_next_track(
+                x_api_token=None, session=None, redis=redis
+            )
+
+        assert first == second
+        assert first.strip() in {track_a.path, track_b.path}
+        assert redis.values[liquidsoap.NEXT_TRACK_RESERVATION_KEY] == first.strip()
+        assert third == first
+        assert select_track.await_count == 2
+
+    asyncio.run(verify())
+    print("SUCCESS: Les appels /next concurrents réutilisent une seule réservation.")
+
+
 def test_file_availability_and_jit_disqualification():
     """
     Vérifie que la logique Just-In-Time ignore les morceaux dont le fichier est introuvable
@@ -286,7 +544,624 @@ def test_real_backend_scoring_catalog_sync_and_votes():
     print("SUCCESS: Anti-repetition artiste, catalog_sync (FX) et consolidation des votes valides.")
 
 
+def test_play_history_is_recorded_when_track_starts():
+    import asyncio
+    import os
+    import sys
+    import tempfile
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+
+    from fastapi import HTTPException
+    from app.api.v1 import liquidsoap
+    from app.models.track import PlayHistory, Track
+    from app.services.scoring import select_next_track_arc
+
+    class FakeScalarResult:
+        def __init__(self, items):
+            self.items = items
+
+        def scalars(self):
+            return self
+
+        def first(self):
+            return self.items[0] if self.items else None
+
+        def all(self):
+            return self.items
+
+    class FakeSession:
+        def __init__(self, results):
+            self.results = list(results)
+            self.added = []
+            self.commits = 0
+
+        async def execute(self, stmt):
+            return FakeScalarResult(self.results.pop(0))
+
+        def add(self, obj):
+            self.added.append(obj)
+
+        async def commit(self):
+            self.commits += 1
+
+        async def refresh(self, obj):
+            pass
+
+    class FakeMatrix:
+        size = 1
+
+        def matches_catalog(self, tracks):
+            return True
+
+    class FakeRedis:
+        def __init__(self):
+            self.values = {}
+
+        async def get(self, key):
+            return self.values.get(key)
+
+        async def smembers(self, key):
+            return set()
+
+        async def set(self, key, value):
+            self.values[key] = value
+
+        async def eval(self, script, numkeys, *args):
+            keys = args[:numkeys]
+            values = args[numkeys:]
+            if numkeys == 1:
+                key = keys[0]
+                if self.values.get(key) == values[0]:
+                    del self.values[key]
+                    return 1
+                return 0
+            if numkeys == 3:
+                current_key, started_at_key, reservation_key = keys
+                track_id, started_at, path = values
+                current_started_at = int(self.values.get(started_at_key, 0))
+                if int(started_at) >= current_started_at:
+                    self.values[current_key] = track_id
+                    self.values[started_at_key] = started_at
+                if self.values.get(reservation_key) == path:
+                    del self.values[reservation_key]
+                return 1
+            current_key, reservation_key = keys
+            track_id, path = values
+            self.values[current_key] = track_id
+            if self.values.get(reservation_key) == path:
+                del self.values[reservation_key]
+            return 1
+
+    async def verify():
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "track.mp3")
+            with open(path, "wb") as audio_file:
+                audio_file.write(b"audio")
+
+            reference = Track(
+                id=1, titre="Reference", artiste="Artist A", style="House",
+                bpm=120.0, energie=3, path=path, duration=120.0,
+            )
+            selected = Track(
+                id=2, titre="Selected", artiste="Artist B", style="House",
+                bpm=122.0, energie=4, path=path, duration=120.0, play_count=0,
+            )
+            selection_session = FakeSession([[reference], ["Artist A"], [selected]])
+            arc_result = SimpleNamespace(trajectoire=[selected])
+
+            with (
+                patch("app.services.arc_engine.algo_prochain_son", return_value=arc_result),
+                patch("app.services.match_matrix.match_matrix", FakeMatrix()),
+            ):
+                selection = await select_next_track_arc(selection_session)
+
+            assert selection is not None
+            assert selected.last_played_date is None
+            assert selected.play_count == 0
+            assert not any(isinstance(item, PlayHistory) for item in selection_session.added)
+
+            started_at = 1_700_000_000.125
+            started_session = FakeSession([[selected], []])
+            redis = FakeRedis()
+            redis.values[liquidsoap.NEXT_TRACK_RESERVATION_KEY] = path
+
+            async def no_now_playing(session, redis):
+                return {}
+
+            async def no_broadcast(payload):
+                return None
+
+            with (
+                patch.object(liquidsoap, "get_now_playing_data", no_now_playing),
+                patch.object(liquidsoap.manager, "broadcast", no_broadcast),
+            ):
+                response = await liquidsoap.track_started(
+                    liquidsoap.TrackStartedPayload(path=path, started_at=started_at),
+                    session=started_session,
+                    redis=redis,
+                )
+
+            assert response["ok"] is True
+            assert selected.last_played_date is not None
+            assert selected.play_count == 1
+            history_entries = [
+                item for item in started_session.added if isinstance(item, PlayHistory)
+            ]
+            assert len(history_entries) == 1
+            expected_started_at = datetime.fromtimestamp(
+                started_at, timezone.utc
+            ).replace(tzinfo=None)
+            assert history_entries[0].played_at == expected_started_at
+            assert started_session.commits == 1
+            assert redis.values["current_track_id"] == str(selected.id)
+            assert redis.values[liquidsoap.CURRENT_TRACK_STARTED_AT_KEY] == str(
+                round(started_at * 1_000_000)
+            )
+            assert liquidsoap.NEXT_TRACK_RESERVATION_KEY not in redis.values
+
+            history_entry = history_entries[0]
+            started_session.results.extend(
+                [[selected], [history_entry]]
+            )
+            next_path = "/tmp/next-track.mp3"
+            redis.values[liquidsoap.NEXT_TRACK_RESERVATION_KEY] = next_path
+            with (
+                patch.object(liquidsoap, "get_now_playing_data", no_now_playing),
+                patch.object(liquidsoap.manager, "broadcast", no_broadcast),
+            ):
+                retry_response = await liquidsoap.track_started(
+                    liquidsoap.TrackStartedPayload(path=path, started_at=started_at),
+                    session=started_session,
+                    redis=redis,
+                )
+
+            assert retry_response["ok"] is True
+            assert selected.play_count == 1
+            assert sum(isinstance(item, PlayHistory) for item in started_session.added) == 1
+            assert started_session.commits == 2
+            assert redis.values[liquidsoap.NEXT_TRACK_RESERVATION_KEY] == next_path
+
+            newer_started_at = started_at + 1
+            redis.values["current_track_id"] = "999"
+            redis.values[liquidsoap.CURRENT_TRACK_STARTED_AT_KEY] = str(
+                round(newer_started_at * 1_000_000)
+            )
+            started_session.results.extend([[selected], [history_entry]])
+            with (
+                patch.object(liquidsoap, "get_now_playing_data", no_now_playing),
+                patch.object(liquidsoap.manager, "broadcast", no_broadcast),
+            ):
+                stale_retry_response = await liquidsoap.track_started(
+                    liquidsoap.TrackStartedPayload(path=path, started_at=started_at),
+                    session=started_session,
+                    redis=redis,
+                )
+
+            assert stale_retry_response["ok"] is True
+            assert redis.values["current_track_id"] == "999"
+            assert redis.values[liquidsoap.CURRENT_TRACK_STARTED_AT_KEY] == str(
+                round(newer_started_at * 1_000_000)
+            )
+            assert redis.values[liquidsoap.NEXT_TRACK_RESERVATION_KEY] == next_path
+
+            try:
+                await liquidsoap.track_started(
+                    liquidsoap.TrackStartedPayload(path="/missing.mp3", started_at=started_at),
+                    session=FakeSession([[]]),
+                    redis=redis,
+                )
+            except HTTPException as error:
+                assert error.status_code == 404
+            else:
+                raise AssertionError("Un chemin inconnu doit produire une erreur HTTP 404.")
+
+    asyncio.run(verify())
+    print("SUCCESS: /started enregistre le démarrage réel sans doubler un retry.")
+
+
+def test_votes_and_creneau_feed_selection_intent():
+    import asyncio
+    import os
+    import sys
+    from datetime import timedelta
+    from types import SimpleNamespace
+
+    backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+
+    from app.models.track import Creneau, PlayHistory
+    from app.schemas.vote import VoteInput
+    from app.services.arc_engine import _blended_intent_score
+    from app.services.selection_context import get_selection_context
+
+    class FakeScalarResult:
+        def __init__(self, items):
+            self.items = items
+
+        def scalars(self):
+            return self
+
+        def first(self):
+            return self.items[0] if self.items else None
+
+    class FakeSession:
+        def __init__(self, results):
+            self.results = list(results)
+            self.added = []
+
+        async def execute(self, stmt):
+            return FakeScalarResult(self.results.pop(0))
+
+        def add(self, obj):
+            self.added.append(obj)
+
+    class FakePipeline:
+        def __init__(self, redis):
+            self.redis = redis
+            self.keys = []
+
+        def get(self, key):
+            self.keys.append(key)
+
+        async def execute(self):
+            return [self.redis.values.get(key) for key in self.keys]
+
+    class FakeRedis:
+        def __init__(self):
+            self.values = {
+                "current_track_id": "42",
+                "vote:42:listener-1": "5",
+                "vote_tags:42:listener-1": "house,disco",
+                "vote:42:listener-2": "4",
+                "vote_tags:42:listener-2": "house",
+                "vote:42:listener-3": "2",
+                "vote_tags:42:listener-3": "rock",
+            }
+
+        async def get(self, key):
+            return self.values.get(key)
+
+        async def smembers(self, key):
+            return {"listener-1", "listener-2", "listener-3"}
+
+        def pipeline(self):
+            return FakePipeline(self)
+
+    async def verify():
+        now = datetime(2026, 1, 1, 12, 0)
+        history = PlayHistory(
+            id=1, track_id=42, played_at=now, target_energy=3.0, total_votes=0,
+        )
+        slot = Creneau(
+            id=1,
+            debut=now - timedelta(minutes=30),
+            fin=now + timedelta(minutes=30),
+            pseudo="DJ",
+            raison="Session",
+            tags_focus="jazz,house",
+            secret_token="slot-token",
+            checkin_ok=True,
+            checkin_at=now - timedelta(hours=1),
+        )
+        session = FakeSession([[history], [slot]])
+
+        alpha, target_energy, target_tags, slot_tags = await get_selection_context(
+            session,
+            FakeRedis(),
+            now=now,
+        )
+        assert alpha == 0.7
+        assert target_energy == 11 / 3
+        assert target_tags == {"house", "disco", "rock"}
+        assert slot_tags == {"jazz", "house"}
+        assert history.target_energy == 3.67
+        assert history.total_votes == 3
+
+        listener_input = VoteInput(energie=4, tags=["house", "disco"])
+        assert listener_input.tags == ["house", "disco"]
+
+        audience_favorite = SimpleNamespace(energie=5, tags="house")
+        other_track = SimpleNamespace(energie=1, tags="rock")
+        assert _blended_intent_score(
+            audience_favorite, 0.0, 5.0, None, None
+        ) > _blended_intent_score(other_track, 0.0, 5.0, None, None)
+        assert _blended_intent_score(
+            other_track, 0.7, 5.0, None, {"rock"}
+        ) > _blended_intent_score(audience_favorite, 0.7, 5.0, None, {"rock"})
+
+    asyncio.run(verify())
+    print("SUCCESS: Les votes et le focus du créneau alimentent le score Arc.")
+
+
+def test_arc_reselects_after_missing_first_track():
+    import asyncio
+    import os
+    import sys
+    import tempfile
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+
+    from app.models.track import Track
+    from app.services.scoring import select_next_track_arc
+
+    class FakeScalarResult:
+        def __init__(self, items):
+            self.items = items
+
+        def scalars(self):
+            return self
+
+        def first(self):
+            return self.items[0] if self.items else None
+
+        def all(self):
+            return self.items
+
+    class FakeSession:
+        def __init__(self, results):
+            self.results = list(results)
+            self.added = []
+            self.commits = 0
+
+        async def execute(self, stmt):
+            return FakeScalarResult(self.results.pop(0))
+
+        def add(self, obj):
+            self.added.append(obj)
+
+        async def commit(self):
+            self.commits += 1
+
+        async def refresh(self, obj):
+            pass
+
+    class FakeMatrix:
+        size = 1
+
+        def __init__(self):
+            self.built_tracks = []
+
+        def matches_catalog(self, tracks):
+            return False
+
+        def build(self, tracks):
+            self.built_tracks.append(list(tracks))
+
+    async def verify():
+        with tempfile.TemporaryDirectory() as temp_dir:
+            missing_first_path = os.path.join(temp_dir, "missing-first.mp3")
+            valid_second_path = os.path.join(temp_dir, "valid-second.mp3")
+            missing_retry_path = os.path.join(temp_dir, "missing-retry.mp3")
+            valid_fallback_path = os.path.join(temp_dir, "valid-fallback.mp3")
+            for path in (valid_second_path, valid_fallback_path):
+                with open(path, "wb") as audio_file:
+                    audio_file.write(b"audio")
+
+            reference = Track(
+                id=1, titre="Reference", artiste="Artist A", style="House",
+                bpm=120.0, energie=3, path=valid_second_path, duration=120.0,
+            )
+            missing_first = Track(
+                id=2, titre="Missing first", artiste="Artist B", style="House",
+                bpm=121.0, energie=3, path=missing_first_path, duration=120.0,
+                activ=True, is_available=True,
+            )
+            valid_second = Track(
+                id=3, titre="Trajectory second", artiste="Artist C", style="House",
+                bpm=122.0, energie=3, path=valid_second_path, duration=120.0,
+                activ=True, is_available=True,
+            )
+            missing_retry = Track(
+                id=4, titre="Missing retry", artiste="Artist D", style="House",
+                bpm=123.0, energie=3, path=missing_retry_path, duration=120.0,
+                activ=True, is_available=True,
+            )
+            valid_fallback = Track(
+                id=5, titre="Recalculated choice", artiste="Artist E", style="House",
+                bpm=124.0, energie=3, path=valid_fallback_path, duration=120.0,
+                activ=True, is_available=True,
+            )
+            session = FakeSession([
+                [reference],
+                ["Artist A"],
+                [missing_first, valid_second, missing_retry, valid_fallback],
+            ])
+            arc_results = [
+                SimpleNamespace(trajectoire=[missing_first, valid_second]),
+                SimpleNamespace(trajectoire=[missing_retry]),
+                SimpleNamespace(trajectoire=[valid_fallback]),
+            ]
+            candidate_ids = []
+
+            def choose_arc(**kwargs):
+                candidate_ids.append({track.id for track in kwargs["candidates"]})
+                return arc_results[len(candidate_ids) - 1]
+
+            matrix = FakeMatrix()
+            with (
+                patch("app.services.arc_engine.algo_prochain_son", side_effect=choose_arc),
+                patch("app.services.match_matrix.match_matrix", matrix),
+            ):
+                selection = await select_next_track_arc(session)
+
+            assert selection is not None
+            winner, arc_result = selection
+            assert winner.id == valid_fallback.id
+            assert arc_result is arc_results[2]
+            assert {track.id for track in matrix.built_tracks[0]} == {1, 2, 3, 4, 5}
+            assert candidate_ids == [
+                {2, 3, 4, 5},
+                {3, 4, 5},
+                {3, 5},
+            ]
+            assert missing_first.is_available is False
+            assert missing_retry.is_available is False
+            assert valid_second.is_available is True
+            assert session.commits == 1
+
+    asyncio.run(verify())
+    print("SUCCESS: Arc recalcule une trajectoire sans promouvoir un B2 invalide.")
+
+
+def test_arc_fallback_levels_match_spec():
+    import os
+    import sys
+    from datetime import datetime, timedelta
+    from types import SimpleNamespace
+
+    backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+
+    from app.services.arc_engine import _is_eligible, algo_prochain_son
+    from app.services.match_matrix import MatchMatrix
+
+    now = datetime(2026, 1, 1, 12, 0)
+    played_three_hours_ago = SimpleNamespace(
+        id=1,
+        artiste="Artist",
+        last_played_date=now - timedelta(hours=3),
+    )
+    assert not _is_eligible(played_three_hours_ago, now, {}, 0, set(), {})
+    assert _is_eligible(played_three_hours_ago, now, {}, 1, set(), {})
+    assert not _is_eligible(
+        played_three_hours_ago, now, {}, 1, set(), {"artist": 2}
+    )
+    assert not _is_eligible(
+        played_three_hours_ago, now, {"artist": 2}, 0, set(), {}
+    )
+
+    played_one_hour_ago = SimpleNamespace(
+        id=2,
+        artiste="Artist",
+        last_played_date=now - timedelta(hours=1),
+    )
+    assert not _is_eligible(played_one_hour_ago, now, {}, 1, set(), {})
+    assert _is_eligible(played_one_hour_ago, now, {"artist": 15}, 2, set(), {})
+    assert not _is_eligible(played_one_hour_ago, now, {}, 2, {2}, {})
+
+    class FlatMatrix(MatchMatrix):
+        def get(self, track_a_id, track_b_id):
+            return 0.8
+
+    candidates = [
+        SimpleNamespace(
+            id=track_id,
+            artiste=f"Artist {track_id}",
+            last_played_date=now - timedelta(hours=3),
+            energie=3,
+            style="House",
+            nationalite=None,
+            play_count=10,
+            tags="",
+        )
+        for track_id in range(10, 15)
+    ]
+    result = algo_prochain_son(
+        current_track=None,
+        candidates=candidates,
+        now=now,
+        recent_artists={},
+        recent_artists_short={},
+        matrix=FlatMatrix(),
+    )
+    assert result.fallback_level == 1
+    assert len(result.trajectoire) == 2
+
+    current_track = SimpleNamespace(id=99, duration=120.0, outro_cue_sec=None)
+    played_one_hour_ago = now - timedelta(hours=1)
+    low_match = SimpleNamespace(
+        id=20,
+        artiste="Artist 20",
+        last_played_date=played_one_hour_ago,
+        energie=1,
+        style="House",
+        nationalite=None,
+        play_count=10,
+        tags="",
+    )
+    best_match = SimpleNamespace(
+        id=21,
+        artiste="Artist 21",
+        last_played_date=played_one_hour_ago,
+        energie=5,
+        style="House",
+        nationalite=None,
+        play_count=10,
+        tags="",
+    )
+
+    class RankedMatrix(MatchMatrix):
+        def get(self, track_a_id, track_b_id):
+            return {20: 0.2, 21: 0.9}.get(track_b_id, 0.5)
+
+    survival_result = algo_prochain_son(
+        current_track=current_track,
+        candidates=[low_match, best_match],
+        now=now,
+        recent_artists={},
+        recent_artists_short={},
+        target_energy=1.0,
+        matrix=RankedMatrix(),
+    )
+    assert survival_result.fallback_level == 2
+    assert survival_result.trajectoire == [best_match]
+    assert survival_result.score == 0.9
+    print("SUCCESS: Les replis Arc appliquent cooldown, fenêtre artiste et horizons prévus.")
+
+
+def test_master_skip_delegates_track_selection_to_liquidsoap():
+    import asyncio
+    import os
+    import sys
+    from unittest.mock import AsyncMock, patch
+
+    backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+
+    from fastapi import HTTPException
+    from app.api.v1 import master
+
+    async def verify():
+        with patch.object(master, "_trigger_liquidsoap_skip", new=AsyncMock(return_value=True)):
+            response = await master.on_master_skip(x_api_token=None)
+        assert response == {"status": "skip_requested"}
+
+        with patch.object(master, "_trigger_liquidsoap_skip", new=AsyncMock(return_value=False)):
+            try:
+                await master.on_master_skip(x_api_token=None)
+            except HTTPException as error:
+                assert error.status_code == 503
+            else:
+                raise AssertionError("Un échec de commande Liquidsoap doit remonter en 503.")
+
+    asyncio.run(verify())
+    print("SUCCESS: Le skip ne pré-sélectionne pas un titre et signale l'échec Liquidsoap.")
+
+
 if __name__ == "__main__":
     test_scoring()
+    test_empty_slot_tags_do_not_dilute_audience_intent()
+    test_arc_tag_fatigue_penalizes_repeated_non_voted_tags()
+    test_match_matrix_detects_catalog_changes()
+    test_next_selection_failures_are_not_success_paths()
+    test_next_selection_is_reserved_until_started()
     test_file_availability_and_jit_disqualification()
     test_real_backend_scoring_catalog_sync_and_votes()
+    test_play_history_is_recorded_when_track_starts()
+    test_votes_and_creneau_feed_selection_intent()
+    test_arc_reselects_after_missing_first_track()
+    test_arc_fallback_levels_match_spec()
+    test_master_skip_delegates_track_selection_to_liquidsoap()

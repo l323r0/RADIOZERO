@@ -1,7 +1,6 @@
 """
-Endpoints Console Maître (Lot 5) — protégés par X-Api-Token.
-Permet le skip immédiat (T-0 + HARD_CUT_FX), les triggers manuels jingle/FX
-et la lecture d'état (matrice M, piste active).
+Endpoints Console Maître (Lot 5). Le skip est ouvert en bêta; les triggers
+jingle/FX et la lecture d'état sont protégés par X-Api-Token.
 """
 import logging
 from fastapi import APIRouter, Depends, Header, HTTPException, status
@@ -10,13 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import redis.asyncio as aioredis
 import asyncio
 
-from app.api.v1.radio import get_now_playing_data
 from app.api.v1.websockets import manager
 from app.core.config import settings
 from app.core.database import get_db_session, get_redis
 from app.models.track import FX, Jingle
 from app.services.match_matrix import match_matrix
-from app.services.scoring import select_next_track_arc
+from app.services.liquidsoap_control import enqueue_liquidsoap_fx, is_fx_file_available
 
 logger = logging.getLogger("radio.api.master")
 
@@ -46,23 +44,6 @@ async def get_master_status(
     }
 
 
-async def pick_hard_cut_fx(session: AsyncSession) -> FX | None:
-    """
-    Sélectionne un FX de hard-cut pour le skip Maître, s'il en existe un :
-    priorité aux FX 'transition_up', sinon n'importe quel FX disponible.
-    """
-    for event_type in ("transition_up", "custom"):
-        res = await session.execute(
-            select(FX)
-            .where(FX.is_available.is_(True), FX.event_type == event_type)
-            .order_by(FX.last_checked_at.desc().nulls_last())
-            .limit(1)
-        )
-        fx = res.scalars().first()
-        if fx:
-            return fx
-    return None
-
 async def _trigger_liquidsoap_skip() -> bool:
     """Envoie 'automation.skip' à Liquidsoap via son port Telnet interne (1234)."""
     try:
@@ -82,64 +63,17 @@ async def _trigger_liquidsoap_skip() -> bool:
 @router.post("/skip")
 async def on_master_skip(
     x_api_token: str | None = Header(None),
-    session: AsyncSession = Depends(get_db_session),
-    redis: aioredis.Redis = Depends(get_redis),
 ):
     # Beta : skip ouvert à tous (réactiver _verify_master_token(x_api_token) en prod)
 
-    arc_selection = await select_next_track_arc(session)
-    if not arc_selection:
+    if not await _trigger_liquidsoap_skip():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Aucune piste disponible pour le skip.",
+            detail="Impossible de transmettre le skip à Liquidsoap.",
         )
 
-    winner, arc_res = arc_selection
-    await redis.set("current_track_id", str(winner.id))
-    await _trigger_liquidsoap_skip()
-
-
-    hard_cut_fx = await pick_hard_cut_fx(session)
-
-    now_playing = await get_now_playing_data(session, redis)
-    payload = {
-        "event": "master_skip",
-        "hard_cut_fx": True,
-        "fallback_level": arc_res.fallback_level,
-        "score": arc_res.score,
-        "fx_sample": (
-            {"id": hard_cut_fx.id, "name": hard_cut_fx.name, "path": hard_cut_fx.path}
-            if hard_cut_fx
-            else None
-        ),
-        **now_playing,
-    }
-    await manager.broadcast(payload)
-
-    logger.info(
-        f"[Master Skip] T-0 -> ID={winner.id} '{winner.titre}' | HARD_CUT_FX=True "
-        f"(FX: {hard_cut_fx.name if hard_cut_fx else 'aucun'}) | Fallback={arc_res.fallback_level}"
-    )
-    return {
-        "status": "skipped",
-        "hard_cut_fx": True,
-        "fx_sample": (
-            {"id": hard_cut_fx.id, "name": hard_cut_fx.name, "path": hard_cut_fx.path}
-            if hard_cut_fx
-            else None
-        ),
-        "track": {
-            "id": winner.id,
-            "titre": winner.titre,
-            "artiste": winner.artiste,
-            "path": winner.path,
-        },
-        "arc": {
-            "score": arc_res.score,
-            "fallback_level": arc_res.fallback_level,
-            "trajectoire_ids": [t.id for t in arc_res.trajectoire],
-        },
-    }
+    logger.info("[Master Skip] Skip transmis à Liquidsoap; le prochain titre sera choisi par /next.")
+    return {"status": "skip_requested"}
 
 
 @router.post("/fx/{fx_id}")
@@ -148,15 +82,23 @@ async def trigger_fx(
     x_api_token: str | None = Header(None),
     session: AsyncSession = Depends(get_db_session),
 ):
-    """Déclenchement manuel d'un FX depuis la Console Maître."""
+    """Met un FX en file pour lecture à la prochaine frontière de piste."""
     _verify_master_token(x_api_token)
     res = await session.execute(select(FX).where(FX.id == fx_id))
     fx = res.scalars().first()
     if not fx:
         raise HTTPException(status_code=404, detail="FX introuvable.")
 
+    if not fx.is_available or not is_fx_file_available(fx.path):
+        raise HTTPException(status_code=409, detail="FX indisponible.")
+    if not await enqueue_liquidsoap_fx("manual_fx", fx.path):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Impossible de mettre le FX en file dans Liquidsoap.",
+        )
+
     await manager.broadcast({"event": "manual_fx", "fx_id": fx.id, "name": fx.name, "path": fx.path})
-    return {"status": "triggered", "type": "fx", "id": fx.id, "name": fx.name, "path": fx.path}
+    return {"status": "queued", "type": "fx", "id": fx.id, "name": fx.name, "path": fx.path}
 
 
 @router.post("/jingle/{jingle_id}")

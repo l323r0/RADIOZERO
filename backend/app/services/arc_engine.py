@@ -3,7 +3,7 @@ Moteur Prochain Son — Arc X=3 (Lot 4).
 Source : docs/ALGORITHMES.md (§1).
 
 Calcule une trajectoire [B1, B2, B3] via Beam Search (X=3, W=8, top_k=40),
-applique les bonus/malus (écart culturel, nouveauté, hard-cut),
+applique les bonus/malus (écart culturel, nouveauté, fatigue des tags, hard-cut),
 gère le repli 3 niveaux et tire B1 via Softmax Top-3.
 """
 from dataclasses import dataclass, field
@@ -75,6 +75,7 @@ def _is_eligible(
     recent_artists: Dict[str, int],
     fallback_level: int,
     exclude_ids: Set[int],
+    recent_artists_short: Optional[Dict[str, int]] = None,
 ) -> bool:
     cid = int(getattr(candidate, "id"))
     if cid in exclude_ids:
@@ -82,28 +83,50 @@ def _is_eligible(
 
     if fallback_level < 2:
         last_played = getattr(candidate, "last_played_date", None)
-        if last_played is not None and (now - last_played) < COOLDOWN_TITRE:
+        cooldown = COOLDOWN_TITRE if fallback_level == 0 else COOLDOWN_TITRE / 2
+        if last_played is not None and (now - last_played) < cooldown:
             return False
 
     if fallback_level < 1:
         artiste = str(getattr(candidate, "artiste", "") or "").strip().lower()
         if artiste and artiste != "inconnu" and recent_artists.get(artiste, 0) >= MAX_ARTISTE_HIST[0]:
             return False
+    elif fallback_level == 1:
+        artiste = str(getattr(candidate, "artiste", "") or "").strip().lower()
+        artist_history = recent_artists_short if recent_artists_short is not None else recent_artists
+        if artiste and artiste != "inconnu" and artist_history.get(artiste, 0) >= MAX_ARTISTE_HIST[0]:
+            return False
 
     return True
 
 
-def _branch_bonuses(branch: Sequence[object]) -> float:
-    bonus = 0.0
+def _branch_score_multiplier(
+    branch: Sequence[object],
+    exempt_tags: Optional[Set[str]] = None,
+) -> float:
+    multiplier = 1.0
     styles = {str(getattr(t, "style", "") or "").strip().lower() for t in branch if getattr(t, "style", None)}
     nats = {str(getattr(t, "nationalite", "") or "").strip().lower() for t in branch if getattr(t, "nationalite", None)}
     if len(styles) >= 3 or len(nats) >= 2:
-        bonus += BONUS_ECART_CULT
+        multiplier += BONUS_ECART_CULT
 
     # Bonus nouveauté : au moins un titre faiblement joué dans la branche
     if any((getattr(t, "play_count", 0) or 0) <= 2 for t in branch):
-        bonus += BONUS_NOUVEAUTE
-    return bonus
+        multiplier += BONUS_NOUVEAUTE
+
+    active_tags = {
+        str(tag).strip().lower()
+        for tag in (exempt_tags or set())
+        if str(tag).strip()
+    }
+    tag_track_counts: Dict[str, int] = {}
+    for track in branch:
+        for tag in _parse_tags(track) - active_tags:
+            tag_track_counts[tag] = tag_track_counts.get(tag, 0) + 1
+    if any(count >= 2 for count in tag_track_counts.values()):
+        multiplier += MALUS_FATIGUE_TAG
+
+    return multiplier
 
 
 def _intent_score(
@@ -126,6 +149,22 @@ def _intent_score(
     return sum(parts) / len(parts) if parts else 0.5
 
 
+def _blended_intent_score(
+    candidate: object,
+    alpha: float,
+    target_energy: Optional[float],
+    target_tags: Optional[Set[str]],
+    slot_tags: Optional[Set[str]],
+) -> float:
+    audience_score = _intent_score(candidate, target_energy, target_tags)
+    slot_weight = max(0.0, min(1.0, alpha))
+    if not slot_tags or slot_weight == 0.0:
+        return audience_score
+
+    slot_score = _intent_score(candidate, target_tags=slot_tags)
+    return ((1.0 - slot_weight) * audience_score) + (slot_weight * slot_score)
+
+
 def _softmax_pick(scored_branches: List[Tuple[float, List[object]]], top_n: int = SOFTMAX_TOP_N) -> Tuple[float, List[object]]:
     pool = scored_branches[: max(1, min(top_n, len(scored_branches)))]
     if len(pool) == 1:
@@ -143,7 +182,9 @@ def algo_prochain_son(
     alpha: float = ALPHA_DERIVE,
     target_energy: Optional[float] = None,
     target_tags: Optional[Set[str]] = None,
+    slot_tags: Optional[Set[str]] = None,
     matrix: Optional[MatchMatrix] = None,
+    recent_artists_short: Optional[Dict[str, int]] = None,
 ) -> ArcResult:
     """
     Exécute le Beam Search Arc X=3 et retourne la trajectoire [B1, B2, B3].
@@ -153,6 +194,8 @@ def algo_prochain_son(
 
     now = now or datetime.utcnow()
     recent_artists = recent_artists or {}
+    if recent_artists_short is None:
+        recent_artists_short = recent_artists
     mm = matrix or default_matrix
     current_id = int(getattr(current_track, "id")) if current_track is not None else None
     t_calc = compute_t_calc_sec(current_track) if current_track is not None else 0.0
@@ -160,19 +203,47 @@ def algo_prochain_son(
     best_branches: List[Tuple[float, List[object]]] = []
     used_fallback = 0
 
-    for fallback_level in (0, 1, 2):
+    for fallback_level, horizon in enumerate((HORIZON_X, 2, 1)):
         used_fallback = fallback_level
         base_exclude = {current_id} if current_id is not None else set()
         eligible = [
             c for c in candidates
-            if _is_eligible(c, now, recent_artists, fallback_level, base_exclude)
+            if _is_eligible(
+                c,
+                now,
+                recent_artists,
+                fallback_level,
+                base_exclude,
+                recent_artists_short,
+            )
         ]
         if not eligible:
             continue
 
-        # Initialisation du Beam (profondeur 0 -> 1..HORIZON_X)
+        if fallback_level == 2:
+            match_by_id = {
+                int(getattr(candidate, "id")): (
+                    mm.get(current_id, int(getattr(candidate, "id")))
+                    if current_id is not None
+                    else 0.5
+                )
+                for candidate in eligible
+            }
+            best_candidate = min(
+                eligible,
+                key=lambda candidate: (
+                    -match_by_id[int(getattr(candidate, "id"))],
+                    int(getattr(candidate, "id")),
+                ),
+            )
+            best_branches = [
+                (match_by_id[int(getattr(best_candidate, "id"))], [best_candidate])
+            ]
+            break
+
+        # Initialisation du Beam jusqu'à l'horizon du niveau de repli.
         beam: List[Tuple[float, List[object]]] = [(0.0, [])]
-        for depth in range(HORIZON_X):
+        for depth in range(horizon):
             w_match, w_intent = ACCOSTAGE[depth]
             next_beam: List[Tuple[float, List[object]]] = []
             for acc_score, path in beam:
@@ -191,8 +262,14 @@ def algo_prochain_son(
 
                 for cand in step_pool:
                     m_score = mm.get(int(getattr(prev_track, "id")), int(getattr(cand, "id"))) if prev_track is not None else 0.5
-                    i_score = _intent_score(cand, target_energy, target_tags)
-                    step_score = (w_match * m_score) + (w_intent * (alpha * i_score + (1.0 - alpha) * 0.5))
+                    i_score = _blended_intent_score(
+                        cand,
+                        alpha,
+                        target_energy,
+                        target_tags,
+                        slot_tags,
+                    )
+                    step_score = (w_match * m_score) + (w_intent * i_score)
                     if prev_track is not None and m_score < SEUIL_HARD_CUT:
                         step_score += PENALITE_HARD_CUT
                     next_beam.append((acc_score + step_score, path + [cand]))
@@ -200,9 +277,9 @@ def algo_prochain_son(
             next_beam.sort(key=lambda item: item[0], reverse=True)
             beam = next_beam[:BEAM_WIDTH]
 
-        # Ajout des bonus de branche (écart culturel + nouveauté)
+        # Ajout des ajustements de branche (écart culturel, nouveauté, fatigue des tags)
         scored = [
-            (s + _branch_bonuses(path), path)
+            (s * _branch_score_multiplier(path, target_tags), path)
             for s, path in beam
             if path
         ]

@@ -137,11 +137,12 @@
       ref="audioEl"
       :src="streamUrl"
       preload="none"
-      @playing="
-        isConnecting = false;
-        isPlaying = true;
-      "
-      @pause="isPlaying = false"
+      @playing="handleAudioPlaying"
+      @pause="handleAudioPause"
+      @waiting="handleAudioBuffering"
+      @stalled="handleAudioBuffering"
+      @error="handleAudioFailure"
+      @ended="handleAudioFailure"
     />
   </div>
 </template>
@@ -170,6 +171,12 @@ const creneauLabel = ref("");
 const audioEl = ref(null);
 const isPlaying = ref(false);
 const isConnecting = ref(false);
+const STREAM_RECONNECT_BASE_MS = 1000;
+const STREAM_RECONNECT_MAX_MS = 15000;
+const STREAM_STALL_GRACE_MS = 4000;
+let streamReconnectTimer = null;
+const streamReconnectAttempts = ref(0);
+let wantsAudioPlayback = false;
 
 const voteEnergy = ref(3);
 const selectedTags = ref([]);
@@ -221,7 +228,8 @@ const trackReason = computed(() => {
 });
 
 const audioStatusLabel = computed(() => {
-  if (isConnecting.value) return "Connexion…";
+  if (isConnecting.value)
+    return streamReconnectAttempts.value ? "Reconnexion…" : "Connexion…";
   return isPlaying.value ? "⏸ PAUSE" : "▶ LECTURE";
 });
 
@@ -230,17 +238,21 @@ const countdownLabel = computed(
 );
 
 const isSkipping = ref(false);
+const skipFeedback = ref("");
 
 async function triggerSkip() {
   if (isSkipping.value) return;
   isSkipping.value = true;
+  skipFeedback.value = "";
   try {
     const res = await fetch(`${apiBase}/master/skip`, { method: "POST" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    if (data.track) applyPayload({ current: data.track });
+    if (data.status !== "skip_requested")
+      throw new Error("Réponse de skip inattendue");
+    skipFeedback.value = "Skip demandé; attente du prochain titre.";
   } catch (err) {
-    voteFeedback.value = `Erreur skip : ${err.message}`;
+    skipFeedback.value = `Erreur skip : ${err.message}`;
   } finally {
     isSkipping.value = false;
   }
@@ -252,14 +264,81 @@ let voteDebounce = null;
 
 function toggleAudio() {
   if (!audioEl.value) return;
-  if (isPlaying.value) {
+  if (wantsAudioPlayback) {
+    wantsAudioPlayback = false;
+    clearStreamReconnect();
+    streamReconnectAttempts.value = 0;
     audioEl.value.pause();
+    isConnecting.value = false;
+    isPlaying.value = false;
   } else {
+    wantsAudioPlayback = true;
+    streamReconnectAttempts.value = 0;
     isConnecting.value = true;
     audioEl.value.play().catch(() => {
-      isConnecting.value = false;
+      scheduleStreamReconnect();
     });
   }
+}
+
+function clearStreamReconnect() {
+  if (streamReconnectTimer !== null) {
+    clearTimeout(streamReconnectTimer);
+    streamReconnectTimer = null;
+  }
+}
+
+function nextStreamReconnectDelay() {
+  return Math.min(
+    STREAM_RECONNECT_BASE_MS * 2 ** streamReconnectAttempts.value,
+    STREAM_RECONNECT_MAX_MS,
+  );
+}
+
+function scheduleStreamReconnect(delayMs = nextStreamReconnectDelay()) {
+  if (!wantsAudioPlayback || streamReconnectTimer !== null) return;
+  isConnecting.value = true;
+  streamReconnectTimer = setTimeout(async () => {
+    streamReconnectTimer = null;
+    const audio = audioEl.value;
+    if (!wantsAudioPlayback || !audio) return;
+
+    streamReconnectAttempts.value += 1;
+    audio.load();
+    try {
+      await audio.play();
+    } catch {
+      scheduleStreamReconnect();
+      return;
+    }
+
+    if (wantsAudioPlayback && !isPlaying.value)
+      scheduleStreamReconnect(nextStreamReconnectDelay());
+  }, delayMs);
+}
+
+function handleAudioBuffering() {
+  if (!wantsAudioPlayback) return;
+  isConnecting.value = true;
+  scheduleStreamReconnect(
+    Math.max(STREAM_STALL_GRACE_MS, nextStreamReconnectDelay()),
+  );
+}
+
+function handleAudioFailure() {
+  scheduleStreamReconnect();
+}
+
+function handleAudioPlaying() {
+  clearStreamReconnect();
+  streamReconnectAttempts.value = 0;
+  isConnecting.value = false;
+  isPlaying.value = true;
+}
+
+function handleAudioPause() {
+  isPlaying.value = false;
+  if (!wantsAudioPlayback) isConnecting.value = false;
 }
 
 function toggleTag(tag) {
@@ -328,6 +407,7 @@ function applyPayload(data) {
     voteEnergy.value = 3;
     selectedTags.value = [];
     voteFeedback.value = "";
+    skipFeedback.value = "";
     countdownSec.value = 30;
   }
   if (next) currentTrack.value = next;
@@ -356,6 +436,9 @@ onMounted(() => {
 onBeforeUnmount(() => {
   clearInterval(timer);
   clearTimeout(voteDebounce);
+  wantsAudioPlayback = false;
+  clearStreamReconnect();
+  audioEl.value?.pause();
   if (ws) ws.close();
 });
 </script>

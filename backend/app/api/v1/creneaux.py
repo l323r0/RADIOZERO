@@ -13,13 +13,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db_session
 from app.models.track import Creneau, Track
+from app.services.selection_context import (
+    ALPHA_CRENEAU,
+    ALPHA_DERIVE,
+    calc_alpha,
+    get_active_creneau as load_active_creneau,
+)
 
 router = APIRouter(prefix="/creneaux", tags=["Créneaux Dédiés"])
 
-ALPHA_DERIVE = 0.0
-ALPHA_CRENEAU = 0.7
 CHECKIN_FENETRE_SEC = 3600
-RAMPE_SORTIE_SEC = 600
 MAX_DUREE_SEC = 7200  # 2h max
 MIN_TRACKS_PER_HOUR = 15
 
@@ -31,26 +34,6 @@ class CreneauCreate(BaseModel):
     raison: str = Field(..., min_length=1)
     tags_focus: List[str] = Field(default_factory=list)
     contact: Optional[str] = None
-
-
-def calc_alpha(now: datetime, creneau: Optional[Creneau]) -> float:
-    """Calcule la pondération alpha ∈ [0.0, 0.7] avec rampes d'entrée/sortie."""
-    if creneau is None or not creneau.checkin_ok or creneau.checkin_at is None:
-        return ALPHA_DERIVE
-
-    if creneau.checkin_at <= now < creneau.debut:
-        duree = max(1.0, (creneau.debut - creneau.checkin_at).total_seconds())
-        ratio = (now - creneau.checkin_at).total_seconds() / duree
-        return round(ALPHA_DERIVE + (ALPHA_CRENEAU - ALPHA_DERIVE) * ratio, 4)
-
-    if creneau.debut <= now < creneau.fin:
-        restant = (creneau.fin - now).total_seconds()
-        if restant < RAMPE_SORTIE_SEC:
-            ratio = max(0.0, restant / float(RAMPE_SORTIE_SEC))
-            return round(ALPHA_DERIVE + (ALPHA_CRENEAU - ALPHA_DERIVE) * ratio, 4)
-        return ALPHA_CRENEAU
-
-    return ALPHA_DERIVE
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -159,13 +142,7 @@ async def cancel_creneau(
 async def get_active_creneau(session: AsyncSession = Depends(get_db_session)):
     """Retourne le créneau actif ou imminent (check-in effectué) et l'alpha courant."""
     now = datetime.utcnow()
-    res = await session.execute(
-        select(Creneau)
-        .where(Creneau.fin >= now, Creneau.checkin_ok.is_(True))
-        .order_by(Creneau.debut.asc())
-        .limit(1)
-    )
-    creneau = res.scalars().first()
+    creneau = await load_active_creneau(session, now)
     if not creneau:
         return {"creneau_actif": None, "alpha": ALPHA_DERIVE}
 

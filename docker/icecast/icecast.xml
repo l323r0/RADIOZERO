@@ -33,7 +33,7 @@
         <mount-name>/live.opus</mount-name>
         <type>audio/ogg; codecs=opus</type>
         <charset>UTF-8</charset>
-        <burst-size>32768</burst-size>
+        <burst-size>65536</burst-size>
         <fallback-mount>/fallback.opus</fallback-mount>
         <fallback-override>1</fallback-override>
     </mount>

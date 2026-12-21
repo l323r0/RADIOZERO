@@ -17,6 +17,30 @@ except ImportError:
 W_GLOBAL = 0.65
 W_BORDURE = 0.35
 KEY_STRENGTH_MIN = 0.65
+_MATCH_FIELDS = (
+    "bpm",
+    "camelot",
+    "key_strength",
+    "style",
+    "energie",
+    "danceabilite",
+    "rms_edge_out",
+    "rms_edge_in",
+    "centroid_out",
+    "centroid_in",
+    "onset_rate_out",
+    "onset_rate_in",
+)
+
+
+def _track_match_signature(track: object) -> tuple:
+    signature = []
+    for field in _MATCH_FIELDS:
+        value = getattr(track, field, None)
+        if isinstance(value, float) and math.isnan(value):
+            value = ("nan",)
+        signature.append(value)
+    return tuple(signature)
 
 
 def _mean(values: Sequence[float]) -> float:
@@ -113,6 +137,7 @@ class MatchMatrix:
     def __init__(self) -> None:
         self._id_to_idx: Dict[int, int] = {}
         self._tracks: List[object] = []
+        self._signatures: Dict[int, tuple] = {}
         self._matrix = np.zeros((0, 0), dtype=np.float32) if HAS_NUMPY else []
 
     @property
@@ -121,22 +146,45 @@ class MatchMatrix:
 
     def build(self, tracks: Sequence[object]) -> None:
         """Construit intégralement M[N, N] à partir d'une liste de pistes."""
-        self._tracks = list(tracks)
-        self._id_to_idx = {int(getattr(t, "id")): idx for idx, t in enumerate(self._tracks)}
-        n = len(self._tracks)
+        new_tracks = list(tracks)
+        new_id_to_idx = {
+            int(getattr(track, "id")): idx for idx, track in enumerate(new_tracks)
+        }
+        new_signatures = {
+            int(getattr(track, "id")): _track_match_signature(track)
+            for track in new_tracks
+        }
+        n = len(new_tracks)
 
         if HAS_NUMPY:
-            mat = np.zeros((n, n), dtype=np.float32)
+            new_matrix = np.zeros((n, n), dtype=np.float32)
             for i in range(n):
-                ti = self._tracks[i]
+                ti = new_tracks[i]
                 for j in range(n):
-                    mat[i, j] = 0.0 if i == j else compute_match(ti, self._tracks[j])
-            self._matrix = mat
+                    new_matrix[i, j] = (
+                        0.0 if i == j else compute_match(ti, new_tracks[j])
+                    )
         else:
-            self._matrix = [
-                [0.0 if i == j else compute_match(self._tracks[i], self._tracks[j]) for j in range(n)]
+            new_matrix = [
+                [
+                    0.0 if i == j else compute_match(new_tracks[i], new_tracks[j])
+                    for j in range(n)
+                ]
                 for i in range(n)
             ]
+
+        self._tracks = new_tracks
+        self._id_to_idx = new_id_to_idx
+        self._signatures = new_signatures
+        self._matrix = new_matrix
+
+    def matches_catalog(self, tracks: Sequence[object]) -> bool:
+        """Indique si les pistes et attributs de compatibilité correspondent à la matrice."""
+        signatures = {
+            int(getattr(track, "id")): _track_match_signature(track)
+            for track in tracks
+        }
+        return signatures == self._signatures
 
     def add_or_update(self, track: object) -> None:
         """Mise à jour incrémentale de M lors d'un INSERT ou UPDATE de piste."""
@@ -151,6 +199,7 @@ class MatchMatrix:
                 else:
                     self._matrix[idx][j] = compute_match(track, self._tracks[j])
                     self._matrix[j][idx] = compute_match(self._tracks[j], track)
+            self._signatures[track_id] = _track_match_signature(track)
             return
 
         old_n = len(self._tracks)
@@ -171,6 +220,7 @@ class MatchMatrix:
                 self._matrix[i].append(compute_match(self._tracks[i], track))
             new_row = [compute_match(track, self._tracks[i]) for i in range(old_n)] + [0.0]
             self._matrix.append(new_row)
+        self._signatures[track_id] = _track_match_signature(track)
 
     def get(self, track_a_id: int, track_b_id: int) -> float:
         """Retourne M[i, j] en O(1)."""

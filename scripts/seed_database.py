@@ -11,7 +11,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backend"))
 
 from app.core.database import async_session_factory, engine
-from app.models.track import FX, Jingle, Track
+from app.models.track import Jingle, Track
 from sqlalchemy import select
 
 
@@ -94,22 +94,6 @@ SEED_JINGLES = [
     }
 ]
 
-SEED_FX = [
-    {
-        "name": "in_live",
-        "path": "/media/fx/in_live.mp3",
-        "duration": 2.0,
-        "event_type": "harbor_in",
-    },
-    {
-        "name": "out_live",
-        "path": "/media/fx/out_live.mp3",
-        "duration": 2.0,
-        "event_type": "harbor_out",
-    },
-]
-
-
 async def seed():
     print("=" * 65)
     print("PROJET RADIO - SEED DE LA BASE DE DONNÉES (LOT 0)")
@@ -135,15 +119,6 @@ async def seed():
                 jingle = Jingle(**data)
                 session.add(jingle)
                 print(f"[+] Jingle ajouté : {data['titre']}")
-
-        # 3. Insertion des FX
-        for data in SEED_FX:
-            res = await session.execute(select(FX).where(FX.name == data["name"]))
-            existing = res.scalars().first()
-            if not existing:
-                fx = FX(**data)
-                session.add(fx)
-                print(f"[+] FX ajouté : {data['name']}")
 
         await session.commit()
     await engine.dispose()

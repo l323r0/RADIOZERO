@@ -182,8 +182,3 @@ ON CONFLICT (path) DO NOTHING;
 INSERT INTO jingles (titre, path, duration, trigger_type, target_value, activ) VALUES
 ('Emergency Jingle', '/media/jingles/emergency.mp3', 5.0, 'emergency', 'emergency', true)
 ON CONFLICT (path) DO NOTHING;
-
-INSERT INTO fx (name, path, duration, event_type) VALUES
-('in_live', '/media/fx/in_live.mp3', 2.0, 'harbor_in'),
-('out_live', '/media/fx/out_live.mp3', 2.0, 'harbor_out')
-ON CONFLICT (name) DO NOTHING;

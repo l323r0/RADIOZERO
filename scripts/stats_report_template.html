@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Simulation du prochain son</title>
+  <style>
+    body { font: 15px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 1200px; padding: 0 1rem; color: #172033; background: #f5f7fb; }
+    section { background: white; border: 1px solid #dce2ed; border-radius: 8px; padding: 1rem; margin: 1rem 0; }
+    h1, h2 { line-height: 1.2; } h2 { margin-top: 0; }
+    .note { color: #526179; } .scroll { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { padding: .4rem .6rem; border-bottom: 1px solid #e4e9f1; text-align: left; vertical-align: top; }
+    th { background: #f2f5fa; } label { display: inline-block; margin: .2rem .8rem .2rem 0; }
+    svg { display: block; min-width: 760px; width: 100%; height: auto; }
+    .axis { stroke: #bdc8d8; stroke-width: 1; } .axis-label { font-size: 13px; fill: #526179; }
+    .series { fill: none; stroke-width: 2; } code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <h1>Simulation du prochain son</h1>
+  <p id="description">Rapport non chargé. Ouvrez le rapport généré et vérifiez que JavaScript est activé.</p>
+  <p class="note" id="warning"></p>
+  <section>
+    <h2>Fréquence des tags au fil de la programmation</h2>
+    <p class="note">Pourcentage de titres portant chaque tag dans les derniers titres de la fenêtre.
+      Au début, la fenêtre contient moins de titres. Un titre peut porter plusieurs tags.</p>
+    <div id="tag-controls"></div>
+    <div class="scroll"><svg id="chart" viewBox="0 0 1000 330" role="img" aria-label="Fréquence glissante des tags"></svg></div>
+  </section>
+  <section>
+    <h2>Tags : sélection et catalogue</h2>
+    <p class="note">Les pourcentages sont calculés par titre ; leur somme peut dépasser 100 %.</p>
+    <div class="scroll"><table><thead><tr><th>Tag</th><th>Titres sélectionnés</th><th>% sélection</th><th>Titres du catalogue</th><th>% catalogue</th></tr></thead><tbody id="tags"></tbody></table></div>
+  </section>
+  <section>
+    <h2>Répétitions et transitions</h2>
+    <div id="summary"></div>
+    <p class="note">Écart en nombre de positions entre deux occurrences. Les séquences ci-dessous peuvent se chevaucher ; seules les 20 premières par longueur sont affichées. Le JSON les contient toutes.</p>
+    <div id="sequences"></div>
+  </section>
+  <section>
+    <h2>Programmation</h2>
+    <p class="note">Le score est celui de la trajectoire entière, pas celui du titre seul. Le match compare au titre précédent.</p>
+    <div class="scroll"><table><thead><tr><th>#</th><th>Heure UTC simulée</th><th>Titre</th><th>Artiste</th><th>Tags</th><th>Match</th><th>Score trajectoire</th><th>Repli</th><th>Hard cut</th></tr></thead><tbody id="tracks"></tbody></table></div>
+  </section>
+  <script type="application/json" id="report">__REPORT_DATA__</script>
+  <script>
+    "use strict";
+    const reportText = document.getElementById("report").textContent;
+    if (reportText.startsWith("__")) {
+      document.getElementById("description").textContent = "Ceci est le modèle du rapport, sans données. Lancez la simulation puis ouvrez le fichier stats_on_current_algorithm.html généré dans stats-algorithm.";
+      document.querySelectorAll("section").forEach(section => { section.hidden = true; });
+    } else {
+      renderReport(JSON.parse(reportText));
+    }
+    function renderReport(data) {
+    const byId = id => document.getElementById(id);
+    const addRow = (body, values) => {
+      const tr = document.createElement("tr");
+      for (const value of values) {
+        const td = document.createElement("td");
+        td.textContent = value == null ? "—" : String(value);
+        tr.appendChild(td);
+      }
+      body.appendChild(tr);
+    };
+    const meta = data.meta;
+    byId("description").textContent = `${meta.nombre_titres} titres simulés, ${meta.catalogue_titres} dans le catalogue, graine ${meta.seed}, début ${meta.debut_utc}, fenêtre ${meta.fenetre_titres}. ${meta.contexte}`;
+    byId("warning").textContent = `${meta.avertissement} Fichiers absents écartés : ${meta.fichiers_absents_ecartes.length}.`;
+    const tags = [...data.tags].sort((a, b) => b.selection_nombre - a.selection_nombre || a.tag.localeCompare(b.tag));
+    const colors = ["#0057b8", "#cb3131", "#21834a", "#9d3bb5", "#b56300", "#078892", "#b41c77", "#6f7028", "#5944bd", "#755437", "#176d72", "#943e52", "#3b7a24", "#9a6920", "#6d44a3", "#9d3440", "#246c9b", "#587243", "#ad5486", "#7d654a", "#415895"];
+    const controls = byId("tag-controls");
+    tags.forEach((tag, index) => {
+      addRow(byId("tags"), [tag.tag, tag.selection_nombre, `${tag.selection_pct} %`, tag.catalogue_nombre, `${tag.catalogue_pct} %`]);
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "checkbox"; input.checked = index < 5; input.value = tag.tag;
+      input.addEventListener("change", draw);
+      const text = document.createElement("span");
+      text.style.color = colors[index % colors.length]; text.textContent = ` ${tag.tag}`;
+      label.append(input, text); controls.appendChild(label);
+    });
+    const ns = "http://www.w3.org/2000/svg";
+    function element(name, attributes, text) {
+      const node = document.createElementNS(ns, name);
+      for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+      if (text !== undefined) node.textContent = text;
+      return node;
+    }
+    function draw() {
+      const svg = byId("chart"); svg.replaceChildren();
+      const left = 55, top = 15, width = 920, height = 265;
+      for (let percent = 0; percent <= 100; percent += 25) {
+        const y = top + height * (1 - percent / 100);
+        svg.append(element("line", {x1: left, y1: y, x2: left + width, y2: y, class: "axis"}));
+        svg.append(element("text", {x: 4, y: y + 4, class: "axis-label"}, `${percent} %`));
+      }
+      svg.append(element("text", {x: left, y: 310, class: "axis-label"}, "Titre 1"));
+      svg.append(element("text", {x: left + width - 65, y: 310, class: "axis-label"}, `Titre ${data.programmation.length}`));
+      const selected = new Set([...controls.querySelectorAll("input:checked")].map(input => input.value));
+      tags.forEach((tag, index) => {
+        if (!selected.has(tag.tag)) return;
+        let total = 0;
+        const points = data.programmation.map((record, i) => {
+          total += record.tags.includes(tag.tag) ? 1 : 0;
+          if (i >= meta.fenetre_titres) total -= data.programmation[i - meta.fenetre_titres].tags.includes(tag.tag) ? 1 : 0;
+          const x = left + width * i / Math.max(1, data.programmation.length - 1);
+          const y = top + height * (1 - total / Math.min(i + 1, meta.fenetre_titres));
+          return `${x.toFixed(2)},${y.toFixed(2)}`;
+        });
+        const line = element("polyline", {points: points.join(" "), stroke: colors[index % colors.length], class: "series"});
+        line.append(element("title", {}, tag.tag)); svg.append(line);
+      });
+    }
+    draw();
+    const titleStats = data.repetitions_titres, artistStats = data.repetitions_artistes;
+    const summary = document.createElement("p");
+    const gap = value => value == null ? "aucun" : value;
+    summary.textContent = `Titres : ${titleStats.uniques} uniques, ${titleStats.repetitions} répétitions, écart min/médian ${gap(titleStats.ecart_min_titres)} / ${gap(titleStats.ecart_median_titres)}. Artistes : ${artistStats.uniques} uniques, ${artistStats.repetitions} répétitions, écart min/médian ${gap(artistStats.ecart_min_titres)} / ${gap(artistStats.ecart_median_titres)}. Replis : ${JSON.stringify(data.fallbacks)}. Hard cuts : ${data.hard_cuts}.`;
+    byId("summary").appendChild(summary);
+    for (const [length, sequences] of Object.entries(data.sequences_repetees)) {
+      const p = document.createElement("p");
+      p.textContent = `Séquences de ${length} titres : ${sequences.length}. ` + sequences.slice(0, 20).map(s => `[${s.ids.join(", ")}] aux positions ${s.positions.join(", ")}`).join(" ; ");
+      byId("sequences").appendChild(p);
+    }
+    for (const track of data.programmation) {
+      addRow(byId("tracks"), [track.position, track.started_at, track.titre, track.artiste, track.tags.join(", "), track.match_precedent == null ? null : track.match_precedent.toFixed(3), track.score_trajectoire, track.fallback, track.hard_cut ? "oui" : "non"]);
+    }
+    }
+  </script>
+</body>
+</html>

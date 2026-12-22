@@ -13,6 +13,8 @@ radio_backup*.sql
 radio_db_backup*.sql
 postgres_data/
 redis_data/
+stats-algorithm/
+stats_on_current_algorithm_snapshot.json
 urls.txt
 
 # Médias & Fichiers temporaires audio (garder uniquement les dossiers via .gitkeep)

@@ -56,6 +56,53 @@ python ingestion/ingest.py -m musique -y "URL_PLAYLIST"
 python tests/smoke_test.py                   # Suite globale (140 vérifications)
 ```
 
+### Simulation statistique du prochain son
+
+La simulation génère 100 titres par défaut avec le moteur Arc actuel, sans votes
+ni créneaux. Elle lit le catalogue et les 15 derniers artistes dans une
+transaction PostgreSQL en lecture seule, puis simule le temps et l'historique en
+mémoire. Aucun titre n'est joué et aucune donnée de la radio n'est modifiée.
+
+Depuis la racine du projet, avec PostgreSQL démarré :
+
+```bash
+mkdir -p stats-algorithm
+docker compose run --rm --no-deps --user "$(id -u):$(id -g)" \
+  -e PYTHONPATH=/app --entrypoint nice \
+  -v "$PWD/scripts:/tools:ro" -v "$PWD/stats-algorithm:/results" \
+  backend -n 10 python /tools/stats_on_current_algorithm.py --output-dir /results
+```
+
+Ouvrir `stats-algorithm/stats_on_current_algorithm.html` et non le modèle
+`scripts/stats_report_template.html` ; le JSON associé
+contient la programmation et les données complètes. Ajouter par exemple
+`--count 500 --seed 42 --window 20` pour ajuster la simulation, ou `--overwrite`
+pour remplacer les résultats existants. `--start 2026-01-01T00:00:00Z` fixe le
+temps initial.
+
+La première exécution enregistre aussi
+`stats-algorithm/stats_on_current_algorithm_snapshot.json` : catalogue,
+historique initial, heure de départ et disponibilité des fichiers sont figés.
+Pour refaire une simulation à partir de cet instantané sans consulter la base
+ni les fichiers audio :
+
+```bash
+docker compose run --rm --no-deps --user "$(id -u):$(id -g)" \
+  -e PYTHONPATH=/app --entrypoint nice \
+  -v "$PWD/scripts:/tools:ro" -v "$PWD/stats-algorithm:/results" \
+  backend -n 10 python /tools/stats_on_current_algorithm.py --output-dir /results \
+  --snapshot /results/stats_on_current_algorithm_snapshot.json --overwrite
+```
+
+Le résultat est reproductible avec le même instantané, les mêmes paramètres et
+les mêmes versions du moteur et de ses dépendances. L'instantané contient des
+métadonnées et chemins locaux : il reste ignoré par Git et ne doit pas être publié.
+
+Les durées avancent sans jingles, FX, skips ou événements réels. Les tags
+représentent les titres sélectionnés et ne démontrent pas à eux seuls la cause
+de leur sélection ; un autre tag peut aussi figurer sur le même titre. Les
+fichiers absents rencontrés sont écartés uniquement de la simulation.
+
 ## Documentation
 - Versions initiales conservées : [`docs/MANIFESTE.md`](docs/MANIFESTE.md), [`docs/ALGORITHMES.md`](docs/ALGORITHMES.md), [`docs/LOTS.md`](docs/LOTS.md)
 - Versions actualisées : [`docs/MANIFESTE_v2.md`](docs/MANIFESTE_v2.md), [`docs/ALGORITHMES_v2.md`](docs/ALGORITHMES_v2.md), [`docs/LOTS_v2.md`](docs/LOTS_v2.md)

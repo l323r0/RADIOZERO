@@ -22,6 +22,7 @@ def render(~input="", ~mode="volume", name) =
 end
 
 render("short")
+render("medium")
 render("normal")
 render("silent")
 render("peak")
@@ -29,9 +30,11 @@ render("tiny")
 render(input="filter_short", mode="volume", "filter_short_volume")
 render(input="filter_short", mode="low_high", "filter_short_low_high")
 render(input="filter_short", mode="high_low", "filter_short_high_low")
+render(input="filter_short", mode="auto", "filter_short_auto")
 render(input="filter_normal", mode="volume", "filter_normal_volume")
 render(input="filter_normal", mode="low_high", "filter_normal_low_high")
 render(input="filter_normal", mode="high_low", "filter_normal_high_low")
+render(input="filter_normal", mode="auto", "filter_normal_auto")
 render(input="peak", mode="low_high", "filter_peak_low_high")
 render(input="peak", mode="high_low", "filter_peak_high_low")
 render(input="tiny", mode="low_high", "tiny_low_high")
@@ -52,8 +55,17 @@ thread.run(delay=3., fun () -> fx.push(request.create("/work/effect.wav")))
 late_fx = request.queue(id="test_late_fx")
 late_music = music(playlist(loop=false, mode="normal", "/work/fx.m3u"))
 late_source = fallback(track_sensitive=true, [fx_tag(late_fx), late_music])
-output.file(fallible=true, %wav, "/work/late.wav", radio_adaptive_crossfade(transition_mode="high_low", late_source))
-thread.run(delay=6., fun () -> late_fx.push(request.create("/work/effect.wav")))
+late_result = radio_adaptive_crossfade(transition_mode="high_low", late_source)
+late_frames = ref(0)
+late_pushed = ref(false)
+late_result = source.on_frame(late_result, fun () -> begin
+  late_frames.set(late_frames() + 1)
+  if not late_pushed() and float_of_int(late_frames()) * 0.04 >= 6.5 then
+    late_pushed.set(true)
+    late_fx.push(request.create("/work/effect.wav"))
+  end
+end)
+output.file(fallible=true, %wav, "/work/late.wav", late_result)
 
 def render_dynamic(~mode, name) =
   gate = radio_crossfade_gate()

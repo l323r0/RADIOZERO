@@ -4,8 +4,8 @@ from pydantic import BaseModel, Field
 
 class VoteInput(BaseModel):
     """Payload d'un vote d'auditeur pour ajuster l'énergie cible."""
-    energie: int = Field(ge=1, le=5, description="Niveau d'énergie souhaité entre 1 et 5")
-    tags: List[str] = Field(default_factory=list, max_length=3, description="Jusqu'à 3 tags souhaités")
+    energie: int = Field(ge=2, le=4, description="Ajustement d'énergie limité à -1 (2), neutre (3) ou +1 (4)")
+    tags: List[str] = Field(default_factory=list, description="Tags souhaités")
 
 
 class VoteSummary(BaseModel):

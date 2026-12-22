@@ -81,7 +81,16 @@ async def submit_vote(
     vote_key = f"vote:{track_id}:{session_id}"
     votes_set_key = f"track_votes:{track_id}"
 
-    # 1 vote modifiable par morceau (TTL sécurité 3600s)
+    existing_energy_raw = await redis.get(vote_key)
+    if existing_energy_raw is not None:
+        existing_energy = int(existing_energy_raw)
+        if existing_energy in (2, 4) and vote_data.energie != existing_energy:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Le vote d'énergie (-1 ou +1) est déjà verrouillé pour ce titre.",
+            )
+
+    # 1 vote d'énergie (-1 ou +1) verrouillé par morceau (TTL sécurité 3600s)
     await redis.set(vote_key, vote_data.energie, ex=3600)
     await redis.sadd(votes_set_key, session_id)
     await redis.expire(votes_set_key, 3600)

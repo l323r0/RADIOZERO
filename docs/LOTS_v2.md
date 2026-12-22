@@ -57,7 +57,7 @@ LOTS   :  L1(✔) ─► L2(✔) ─► L3(◐) ─► L4(◐) ─► L5(✔) �
   - `backend/app/services/transitions.py` : fonctions historiques de planification de transition et de jingle, non utilisées pour déclencher des FX en programmation normale.
   - `backend/app/api/v1/liquidsoap.py` : réserve le prochain titre sans mettre de FX en file.
   - `docker/liquidsoap/radio.liq` : accepte un FX uniquement dans la commande de skip et le lit comme clip autonome.
-  - `docker/liquidsoap/adaptive_crossfade.liq` : fondu volume ou balayage fréquentiel dans les deux sens, choisi aléatoirement entre morceaux, sur 1 s ou 2,5 s selon les niveaux.
+  - `docker/liquidsoap/adaptive_crossfade.liq` : fondu dont la durée (`1 s` à `2,5 s`) et le type (`volume` si bordure calme/non fiable, `low_high` passe-bas A / passe-haut B si `>= -20 dB`) sont calculés automatiquement entre morceaux.
 - **Reste** : pré-rendu FFmpeg `T-15s` et Watchdog `T-5s` de `render_worker.py` non intégrés ; le bêta joue le clip FX source dans sa durée native comme pont entre deux titres.
 
 ---
@@ -67,13 +67,13 @@ LOTS   :  L1(✔) ─► L2(✔) ─► L3(◐) ─► L4(◐) ─► L5(✔) �
 ### Lot 7 · Boucle Démocratique & Sécurité Votes (Zéro Compte) — `✔`
 
 - **Acquis** :
-  - `backend/app/api/v1/votes.py` : cookie `HttpOnly` (`radio_sid`), rate-limiting Redis sur hash IP quotidien, `1 vote modifiable/morceau` (Énergie + Tags), `calc_dissensus` stocké en Redis.
+  - `backend/app/api/v1/votes.py` & `backend/app/schemas/vote.py` : cookie `HttpOnly` (`radio_sid`), rate-limiting Redis sur hash IP quotidien, vote d'énergie verrouillé à un seul ajustement `-1` ou `+1` par morceau (`HTTP 409` en cas de modification), tags illimités par vote, `calc_dissensus` stocké en Redis.
 - **Validation** : `smoke_test.py` 140/140 ✔ ; reste à enrichir `WS /ws` avec la projection complète `B1/B2/B3` et `dette_minorites`.
 
 ### Lot 8 · Interface Web `MODE FULL` & `MODE ECO` — `◐`
 
 - **Acquis** :
-  - `frontend/src/App.vue`, `frontend/index.html`, `frontend/src/components/AdminConsole.vue` : rework style suisse minimaliste 3 couleurs (`#000000` noir, `#F4E4C1` blanc chaud 2700 K, `#E02418` rouge), fontes systèmes, angles droits et zéro emoji ; `MODE FULL` + switch `ECO`, `SKIP` épuré sans message parasite d'attente, crédit `PROPOSE PAR` sans `Choisi pour`, trajectoire estimée affichée sur la scène principale uniquement si un vote est en cours, drawers `HISTORIQUE` / `INFLUENCER`.
+  - `frontend/src/App.vue`, `frontend/index.html`, `frontend/src/components/AdminConsole.vue` : rework style suisse minimaliste 3 couleurs (`#000000` noir, `#F4E4C1` blanc chaud 2700 K, `#E02418` rouge), fontes systèmes, angles droits et zéro emoji ; `MODE FULL` + switch `ECO`, mise en page responsive mobile/desktop (`100dvh`, polices agrandies dans `HISTORIQUE` et `INFLUENCER`), `SKIP` épuré, crédit `PROPOSE PAR` sans `Choisi pour`, trajectoire estimée affichée sur la scène principale uniquement si un vote est en cours (avec accord du pluriel), stepper énergie `-1`/`+1` verrouillé en rouge après vote, sélection de tags illimitée, reconnexion WebSocket/audio renforcée.
 - **Reste** : ouvrir l'accès aux **5 profils de confiance** sur Tailscale.
 
 ### Lot 9 · Créneaux Dédiés & Boîte à Propositions (`Capability URL`) — `◐`

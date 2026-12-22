@@ -28,7 +28,7 @@ frequency_transitions_setting = environment.get(default="false", "FREQUENCY_TRAN
 if frequency_transitions_setting != "true" and frequency_transitions_setting != "false" then
   error.raise(error.register("radio_config"), "FREQUENCY_TRANSITIONS doit valoir true ou false.")
 end
-transition_mode = if frequency_transitions_setting == "true" then "random" else "volume" end
+transition_mode = if frequency_transitions_setting == "true" then "auto" else "volume" end
 crossfade_gate = radio_crossfade_gate()
 
 icecast_host = environment.get(default="icecast", "ICECAST_HOST")
@@ -66,6 +66,7 @@ def get_next_track() =
         request.create("/media/jingles/emergency.mp3")
       else
         log("Succès: Piste suivante programmée: #{body}")
+        if adaptive_crossfade_enabled then crossfade_gate.requested() end
         request.create(body)
       end
     catch err do
@@ -87,6 +88,7 @@ transition_fx_source = request.queue(id="transition_fx", interactive=false)
 def skip_with_optional_fx(fx_path) =
   try
     if fx_path != "" then transition_fx_source.push(request.create(fx_path)) end
+    if adaptive_crossfade_enabled then crossfade_gate.reset() end
     automation_source.set_queue([])
     automation_source.skip()
     "Done."

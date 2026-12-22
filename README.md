@@ -58,17 +58,18 @@ python tests/smoke_test.py                   # Suite globale (140 vérifications
 
 ### Fondus adaptatifs en bêta
 
-Compose active par défaut un fondu entre deux musiques : **1 s** si les deux
-niveaux mesurés par Liquidsoap aux bordures atteignent -20 dB, sinon **2,5 s**.
-Ce seuil est expérimental et ne remplace pas une écoute. Un niveau absent ou
-hors de la plage de -50 à 0 dB utilise le profil de 2,5 s. Si la fenêtre
-disponible est trop courte, les pistes restent séquentielles.
+Compose active par défaut un fondu entre deux musiques dont la durée est
+calculée dynamiquement entre **1 s** et **2,5 s** à partir du niveau minimal
+des deux bordures (`-35 dB → 2,5 s`, `-12 dB → 1 s`). Un niveau absent ou hors
+de la plage de -50 à 0 dB utilise le repli à 2,5 s. Si la fenêtre disponible
+est trop courte, les pistes restent séquentielles.
 
-Pour chaque transition musicale, un des trois traitements est choisi avec la
-même probabilité : volume seul, passe-bas sur A et passe-haut sur B, ou
-l'inverse. Les fréquences de coupure évoluent pendant le fondu ; B retrouve
-son signal non filtré. Ces traitements sont expérimentaux et nécessitent une
-écoute sur le catalogue réel. Ils ne s'appliquent ni aux FX ni au secours.
+Pour chaque transition musicale, le type est choisi automatiquement selon ce
+même niveau minimal : **volume pur** si une bordure est calme (`< -20 dB`) ou
+non fiable, **croisement fréquentiel** (passe-bas sur A et passe-haut sur B)
+si les deux bordures atteignent `-20 dB`. Les fréquences de coupure évoluent
+pendant le fondu ; B retrouve son signal non filtré. Ces traitements ne
+s'appliquent ni aux FX ni au secours.
 
 Les FX ne sont plus déclenchés pendant la programmation normale ni manuellement.
 Chaque skip tente de jouer un FX disponible ; s'il n'y en a pas, le skip reste
@@ -101,6 +102,12 @@ Les tests hors antenne utilisent l'image Docker locale `radio-liquidsoap` :
 ```bash
 python -m unittest -v backend.tests.test_adaptive_crossfade
 ```
+
+### Votes, anti-répétition et flux client en bêta
+
+- `/api/v1/liquidsoap/next` exclut systématiquement le dernier titre renvoyé (`last_returned_track_id` dans Redis) et `crossfade_gate` se verrouille dès la requête puis se réinitialise au skip pour éviter toute diffusion consécutive identique.
+- Dans **INFLUENCER**, les auditeurices peuvent sélectionner autant de tags qu'iels souhaitent et voter une seule fois `-1` ou `+1` sur l'énergie par morceau (verrouillé côté UI et backend en `HTTP 409`).
+- Le lecteur web force une nouvelle connexion HTTP à la reprise (`?t=...`), relance le flux sur l'événement `online`, reconnecte le WebSocket automatiquement et synchronise `/now-playing`.
 
 ### Simulation statistique du prochain son
 

@@ -105,17 +105,32 @@
       <section v-if="!isEco && activeDrawer === 'influence'" class="drawer">
         <h3>Influencer la suite</h3>
 
-        <label class="slider-label">
-          Énergie : <strong>{{ voteEnergy }}</strong> / 5
-          <input
-            v-model.number="voteEnergy"
-            type="range"
-            min="1"
-            max="5"
-            step="1"
-            @input="scheduleVote"
-          />
-        </label>
+        <div class="energy-control">
+          <span class="energy-label">Énergie</span>
+          <div class="energy-stepper">
+            <button
+              type="button"
+              class="energy-btn"
+              :class="{ locked: voteEnergy === 2, 'locked-other': voteEnergy === 4 }"
+              :disabled="voteEnergy !== 3"
+              @click="adjustEnergy(-1)"
+            >
+              -1
+            </button>
+            <strong class="energy-value">
+              {{ voteEnergy === 4 ? "+1" : voteEnergy === 2 ? "-1" : "0" }}
+            </strong>
+            <button
+              type="button"
+              class="energy-btn"
+              :class="{ locked: voteEnergy === 4, 'locked-other': voteEnergy === 2 }"
+              :disabled="voteEnergy !== 3"
+              @click="adjustEnergy(1)"
+            >
+              +1
+            </button>
+          </div>
+        </div>
 
         <div class="tag-cloud">
           <button
@@ -176,7 +191,7 @@ const isPlaying = ref(false);
 const isConnecting = ref(false);
 const STREAM_RECONNECT_BASE_MS = 1000;
 const STREAM_RECONNECT_MAX_MS = 15000;
-const STREAM_STALL_GRACE_MS = 4000;
+const STREAM_STALL_GRACE_MS = 7000;
 let streamReconnectTimer = null;
 const streamReconnectAttempts = ref(0);
 let wantsAudioPlayback = false;
@@ -227,7 +242,9 @@ const projectionSummary = computed(() => {
   const tags = projectionTags.value.length
     ? projectionTags.value.join(", ")
     : visibleTags.value.join(", ") || "dérive libre";
-  return `Trajectoire estimée : ${tags}… — votez pour la dévier · ${totalVotes.value} vote(s) considéré(s)`;
+  const count = totalVotes.value;
+  const voteLabel = count > 1 ? `${count} votes considérés` : `${count} vote considéré`;
+  return `Trajectoire estimée : ${tags}… — votez pour la dévier · ${voteLabel}`;
 });
 
 const audioStatusLabel = computed(() => {
@@ -253,6 +270,8 @@ async function triggerSkip() {
     const data = await res.json();
     if (data.status !== "skip_requested")
       throw new Error("Réponse de skip inattendue");
+    setTimeout(fetchNowPlaying, 1500);
+    setTimeout(fetchNowPlaying, 3500);
   } catch (err) {
     skipFeedback.value = `Erreur skip : ${err.message}`;
   } finally {
@@ -261,8 +280,16 @@ async function triggerSkip() {
 }
 
 let ws = null;
+let wsReconnectTimer = null;
+let nowPlayingPollTimer = null;
 let timer = null;
 let voteDebounce = null;
+let isUnmounting = false;
+
+function freshStreamUrl() {
+  const separator = streamUrl.includes("?") ? "&" : "?";
+  return `${streamUrl}${separator}t=${Date.now()}`;
+}
 
 function toggleAudio() {
   if (!audioEl.value) return;
@@ -277,6 +304,7 @@ function toggleAudio() {
     wantsAudioPlayback = true;
     streamReconnectAttempts.value = 0;
     isConnecting.value = true;
+    audioEl.value.src = freshStreamUrl();
     audioEl.value.play().catch(() => {
       scheduleStreamReconnect();
     });
@@ -306,6 +334,7 @@ function scheduleStreamReconnect(delayMs = nextStreamReconnectDelay()) {
     if (!wantsAudioPlayback || !audio) return;
 
     streamReconnectAttempts.value += 1;
+    audio.src = freshStreamUrl();
     audio.load();
     try {
       await audio.play();
@@ -343,11 +372,17 @@ function handleAudioPause() {
   if (!wantsAudioPlayback) isConnecting.value = false;
 }
 
+function adjustEnergy(delta) {
+  if (voteEnergy.value !== 3) return;
+  voteEnergy.value = delta < 0 ? 2 : 4;
+  scheduleVote();
+}
+
 function toggleTag(tag) {
   const idx = selectedTags.value.indexOf(tag);
   if (idx >= 0) {
     selectedTags.value.splice(idx, 1);
-  } else if (selectedTags.value.length < 3) {
+  } else {
     selectedTags.value.push(tag);
   }
   scheduleVote();
@@ -359,21 +394,30 @@ function scheduleVote() {
 }
 
 async function sendVote() {
+  const sentEnergy = voteEnergy.value;
   try {
     const res = await fetch(`${apiBase}/votes`, {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        energie: voteEnergy.value,
+        energie: sentEnergy,
         tags: selectedTags.value,
       }),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      if (res.status !== 409 && sentEnergy !== 3) {
+        voteEnergy.value = 3;
+      }
+      throw new Error(`HTTP ${res.status}`);
+    }
     const data = await res.json();
     totalVotes.value = data.total_votes ?? 0;
     voteFeedback.value = `Vote pris en compte (énergie moy. ${data.target_energy})`;
   } catch (err) {
+    if (!(err instanceof Error && err.message.startsWith("HTTP ")) && sentEnergy !== 3) {
+      voteEnergy.value = 3;
+    }
     voteFeedback.value = `Erreur vote : ${err.message}`;
   }
 }
@@ -388,7 +432,17 @@ async function fetchNowPlaying() {
   }
 }
 
+function scheduleWsReconnect() {
+  if (isUnmounting || wsReconnectTimer) return;
+  wsReconnectTimer = setTimeout(() => {
+    wsReconnectTimer = null;
+    fetchNowPlaying();
+    connectWs();
+  }, 2000);
+}
+
 function connectWs() {
+  if (isUnmounting) return;
   try {
     ws = new WebSocket(wsUrl);
     ws.onmessage = (event) => {
@@ -398,8 +452,15 @@ function connectWs() {
         // silence
       }
     };
+    ws.onclose = () => {
+      ws = null;
+      scheduleWsReconnect();
+    };
+    ws.onerror = () => {
+      if (ws) ws.close();
+    };
   } catch {
-    // silence
+    scheduleWsReconnect();
   }
 }
 
@@ -426,17 +487,42 @@ function applyPayload(data) {
   }
 }
 
+function handleVisibilityChange() {
+  if (document.visibilityState === "visible") {
+    fetchNowPlaying();
+    if (!ws || ws.readyState === WebSocket.CLOSED) {
+      connectWs();
+    }
+  }
+}
+
+function handleNetworkOnline() {
+  if (wantsAudioPlayback && !isPlaying.value) {
+    clearStreamReconnect();
+    streamReconnectAttempts.value = 0;
+    scheduleStreamReconnect(0);
+  }
+}
+
 onMounted(() => {
   if (isAdminRoute) return;
   fetchNowPlaying();
   connectWs();
+  document.addEventListener("visibilitychange", handleVisibilityChange);
+  window.addEventListener("online", handleNetworkOnline);
+  nowPlayingPollTimer = setInterval(fetchNowPlaying, 5000);
   timer = setInterval(() => {
     countdownSec.value = countdownSec.value > 0 ? countdownSec.value - 1 : 30;
   }, 1000);
 });
 
 onBeforeUnmount(() => {
+  isUnmounting = true;
+  document.removeEventListener("visibilitychange", handleVisibilityChange);
+  window.removeEventListener("online", handleNetworkOnline);
   clearInterval(timer);
+  clearInterval(nowPlayingPollTimer);
+  clearTimeout(wsReconnectTimer);
   clearTimeout(voteDebounce);
   wantsAudioPlayback = false;
   clearStreamReconnect();
@@ -448,6 +534,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .app-shell {
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -461,6 +548,7 @@ onBeforeUnmount(() => {
   padding: 0;
   box-sizing: border-box;
   font-variant-numeric: tabular-nums;
+  overflow-x: hidden;
 }
 .top-bar,
 .bottom-bar {
@@ -475,13 +563,15 @@ onBeforeUnmount(() => {
 }
 .brand {
   font-weight: 800;
+  font-size: clamp(0.9rem, 2vw, 1.05rem);
   letter-spacing: 0.16em;
-  padding: 0.9rem 1.25rem;
+  padding: 0.9rem clamp(0.85rem, 3vw, 1.5rem);
   display: flex;
   align-items: center;
 }
 .top-actions {
   display: flex;
+  flex-wrap: wrap;
 }
 .pill,
 .drawer-btn,
@@ -492,11 +582,11 @@ onBeforeUnmount(() => {
   background: #000000;
   color: #f4e4c1;
   border-radius: 0;
-  padding: 0.85rem 1.15rem;
+  padding: 0.85rem clamp(0.75rem, 2.2vw, 1.25rem);
   cursor: pointer;
   text-decoration: none;
   font-family: inherit;
-  font-size: 0.82rem;
+  font-size: clamp(0.8rem, 1.8vw, 0.92rem);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -510,6 +600,8 @@ onBeforeUnmount(() => {
   flex: 1;
   text-align: left;
   border-left: none;
+  font-size: clamp(0.85rem, 2vw, 1rem);
+  padding: 1rem clamp(0.85rem, 3vw, 1.5rem);
 }
 .drawer-btn + .drawer-btn {
   border-left: 2px solid #f4e4c1;
@@ -517,19 +609,19 @@ onBeforeUnmount(() => {
 .center-stage {
   text-align: left;
   width: 100%;
-  max-width: 960px;
+  max-width: 1120px;
   margin: auto 0;
-  padding: 2.5rem 1.5rem;
+  padding: clamp(1.5rem, 4.5vw, 3.25rem) clamp(1rem, 4vw, 2.5rem);
 }
 .creneau-banner {
   display: inline-block;
-  font-size: 0.78rem;
+  font-size: clamp(0.78rem, 1.8vw, 0.9rem);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: #000000;
   background: #e02418;
-  padding: 0.25rem 0.6rem;
+  padding: 0.3rem 0.65rem;
   margin: 0 0 1.25rem;
 }
 .track-title {
@@ -539,12 +631,13 @@ onBeforeUnmount(() => {
     "Helvetica Neue",
     Arial,
     sans-serif;
-  font-size: clamp(2.1rem, 6.5vw, 4.75rem);
+  font-size: clamp(2rem, 6.2vw, 5rem);
   font-weight: 800;
   letter-spacing: -0.03em;
   margin: 0;
   line-height: 0.98;
   text-transform: uppercase;
+  overflow-wrap: anywhere;
 }
 .track-artist {
   font-family:
@@ -553,10 +646,10 @@ onBeforeUnmount(() => {
     "Helvetica Neue",
     Arial,
     sans-serif;
-  font-size: clamp(1.05rem, 2.4vw, 1.65rem);
+  font-size: clamp(1.1rem, 2.4vw, 1.75rem);
   font-weight: 600;
   color: #f4e4c1;
-  margin: 0.65rem 0 1.5rem;
+  margin: 0.7rem 0 1.5rem;
   padding-bottom: 1rem;
   border-bottom: 2px solid #f4e4c1;
 }
@@ -565,28 +658,28 @@ onBeforeUnmount(() => {
   justify-content: flex-start;
   gap: 0.5rem;
   flex-wrap: wrap;
-  margin-bottom: 1rem;
+  margin-bottom: 1.1rem;
 }
 .tag-pill {
   border: 1px solid #f4e4c1;
   border-radius: 0;
-  padding: 0.25rem 0.6rem;
-  font-size: 0.75rem;
+  padding: 0.3rem 0.7rem;
+  font-size: clamp(0.78rem, 1.7vw, 0.88rem);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: #f4e4c1;
 }
 .credit-line {
-  font-size: 0.8rem;
+  font-size: clamp(0.84rem, 1.8vw, 0.95rem);
   letter-spacing: 0.06em;
   color: #f4e4c1;
   margin: 0 0 1.75rem;
 }
 .play-btn {
   border: 2px solid #f4e4c1;
-  padding: 0.9rem 2rem;
-  font-size: 0.95rem;
+  padding: 0.95rem 2.25rem;
+  font-size: clamp(0.95rem, 2vw, 1.05rem);
   font-weight: 800;
   background: #f4e4c1;
   color: #000000;
@@ -598,9 +691,9 @@ onBeforeUnmount(() => {
 }
 .eco-footer {
   justify-content: flex-start;
-  padding: 0.85rem 1.25rem;
+  padding: 0.95rem clamp(0.85rem, 3vw, 1.5rem);
   color: #f4e4c1;
-  font-size: 0.78rem;
+  font-size: clamp(0.82rem, 1.8vw, 0.92rem);
   letter-spacing: 0.08em;
 }
 .skip-pill {
@@ -619,77 +712,102 @@ onBeforeUnmount(() => {
   color: #e02418;
 }
 .drawer {
-  margin: 0 1.25rem 1.25rem;
-  width: calc(100% - 2.5rem);
-  max-width: 920px;
+  margin: 0 clamp(0.75rem, 3.5vw, 2.5rem) clamp(0.9rem, 3vw, 1.5rem);
+  width: calc(100% - 2 * clamp(0.75rem, 3.5vw, 2.5rem));
+  max-width: 1040px;
   background: #000000;
   border: 2px solid #f4e4c1;
   border-radius: 0;
-  padding: 1.25rem;
+  padding: clamp(1.1rem, 3vw, 1.75rem);
 }
 .drawer h3 {
-  margin: 0 0 1rem;
-  font-size: 0.9rem;
+  margin: 0 0 1.15rem;
+  font-size: clamp(1rem, 2.2vw, 1.2rem);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   border-bottom: 1px solid #f4e4c1;
-  padding-bottom: 0.5rem;
+  padding-bottom: 0.6rem;
 }
 .menu-text {
-  font-size: 0.85rem;
-  line-height: 1.5;
-  margin: 0 0 1rem;
+  font-size: clamp(0.95rem, 2vw, 1.06rem);
+  line-height: 1.55;
+  margin: 0 0 1.15rem;
 }
 .menu-links .pill {
   display: inline-block;
   border: 1px solid #f4e4c1;
 }
-.slider-label {
+.energy-control {
   display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  margin-bottom: 1rem;
-  font-size: 0.82rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.25rem;
+}
+.energy-label {
+  font-size: clamp(0.95rem, 2.1vw, 1.1rem);
+  font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
 }
-.slider-label input[type="range"] {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 100%;
-  height: 4px;
-  background: #f4e4c1;
-  outline: none;
-  border-radius: 0;
+.energy-stepper {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid #f4e4c1;
 }
-.slider-label input[type="range"]::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 18px;
-  height: 18px;
-  background: #e02418;
-  border: 2px solid #f4e4c1;
+.energy-btn {
+  min-width: 56px;
+  min-height: 44px;
+  padding: 0.55rem 1rem;
+  border: none;
   border-radius: 0;
+  background: #000000;
+  color: #f4e4c1;
+  font-family: inherit;
+  font-size: clamp(0.95rem, 2vw, 1.08rem);
+  font-weight: 800;
   cursor: pointer;
 }
-.slider-label input[type="range"]::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
+.energy-btn:hover:not(:disabled),
+.energy-btn:active:not(:disabled) {
   background: #e02418;
-  border: 2px solid #f4e4c1;
-  border-radius: 0;
-  cursor: pointer;
+  color: #000000;
+}
+.energy-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.energy-btn.locked:disabled {
+  background: #e02418;
+  color: #000000;
+  opacity: 1;
+}
+.energy-btn.locked-other:disabled {
+  background: #000000;
+  color: #e02418;
+  opacity: 0.55;
+}
+.energy-value {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 78px;
+  padding: 0.55rem 0.9rem;
+  border-left: 1px solid #f4e4c1;
+  border-right: 1px solid #f4e4c1;
+  font-size: clamp(0.95rem, 2.1vw, 1.1rem);
 }
 .tag-cloud {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
-  margin-bottom: 1rem;
+  gap: 0.5rem;
+  margin-bottom: 1.25rem;
 }
 .cloud-tag {
   border: 1px solid #f4e4c1;
-  padding: 0.4rem 0.65rem;
-  font-size: 0.75rem;
+  padding: 0.55rem 0.85rem;
+  font-size: clamp(0.85rem, 2vw, 0.98rem);
 }
 .cloud-tag.selected {
   background: #e02418;
@@ -697,19 +815,19 @@ onBeforeUnmount(() => {
   border-color: #e02418;
 }
 .projection {
-  font-size: 0.82rem;
-  line-height: 1.45;
+  font-size: clamp(0.95rem, 2vw, 1.08rem);
+  line-height: 1.55;
   color: #f4e4c1;
   border-left: 4px solid #e02418;
-  padding-left: 0.75rem;
+  padding-left: 0.85rem;
 }
 .stage-projection {
   margin: -0.75rem 0 1.5rem;
 }
 .feedback {
-  font-size: 0.8rem;
+  font-size: clamp(0.9rem, 1.9vw, 1rem);
   color: #e02418;
-  margin-top: 0.5rem;
+  margin-top: 0.65rem;
 }
 .history-list {
   list-style: none;
@@ -717,7 +835,35 @@ onBeforeUnmount(() => {
   margin: 0.5rem 0 0;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
-  font-size: 0.85rem;
+  gap: 0.75rem;
+  font-size: clamp(0.95rem, 2.1vw, 1.12rem);
+  line-height: 1.45;
+}
+.history-list li + li {
+  border-top: 1px solid #f4e4c1;
+  padding-top: 0.75rem;
+}
+@media (max-width: 640px) {
+  .top-bar {
+    flex-wrap: wrap;
+  }
+  .brand {
+    width: 100%;
+    border-bottom: 1px solid #f4e4c1;
+  }
+  .top-actions {
+    width: 100%;
+  }
+  .top-actions .pill {
+    flex: 1;
+    text-align: center;
+  }
+  .top-actions .pill:first-child {
+    border-left: none;
+  }
+  .play-btn {
+    width: 100%;
+    text-align: center;
+  }
 }
 </style>

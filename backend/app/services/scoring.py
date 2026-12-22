@@ -246,6 +246,7 @@ async def select_next_track_arc(
     target_energy: Optional[float] = None,
     target_tags: Optional[Set[str]] = None,
     slot_tags: Optional[Set[str]] = None,
+    exclude_track_ids: Optional[Set[int]] = None,
 ) -> Optional[Tuple[Track, object]]:
     """
     Sélectionne la prochaine piste via le moteur Arc X=3 (Lot 4).
@@ -290,7 +291,11 @@ async def select_next_track_arc(
 
     winner: Optional[Track] = None
     arc_res = None
-    remaining_candidates = candidates
+    if exclude_track_ids:
+        filtered_candidates = [t for t in candidates if t.id not in exclude_track_ids]
+        remaining_candidates = filtered_candidates if filtered_candidates else candidates
+    else:
+        remaining_candidates = candidates
     while remaining_candidates:
         arc_res = algo_prochain_son(
             current_track=last_track,

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException, status
@@ -21,16 +22,10 @@ from app.services.scoring import check_track_file_exists, select_next_track_arc
 logger = logging.getLogger("radio.api.liquidsoap")
 
 router = APIRouter(prefix="/liquidsoap", tags=["Liquidsoap"])
-NEXT_TRACK_RESERVATION_KEY = "next_track_reservation"
-NEXT_TRACK_RESERVATION_TTL_SEC = 300
+LAST_RETURNED_TRACK_ID_KEY = "last_returned_track_id"
+LAST_RETURNED_TRACK_TTL_SEC = 300
 CURRENT_TRACK_STARTED_AT_KEY = "current_track_started_at"
-
-_DELETE_RESERVATION_IF_MATCHES = """
-if redis.call("GET", KEYS[1]) == ARGV[1] then
-  return redis.call("DEL", KEYS[1])
-end
-return 0
-"""
+_next_selection_lock = asyncio.Lock()
 
 _RECORD_STARTED_TRACK = """
 local incoming_started_at = tonumber(ARGV[2])
@@ -39,50 +34,8 @@ if current_started_at == nil or incoming_started_at >= current_started_at then
   redis.call("SET", KEYS[1], ARGV[1])
   redis.call("SET", KEYS[2], ARGV[2])
 end
-if redis.call("GET", KEYS[3]) == ARGV[3] then
-  redis.call("DEL", KEYS[3])
-end
 return 1
 """
-
-
-async def _get_reserved_next_path(redis) -> str | None:
-    path = await redis.get(NEXT_TRACK_RESERVATION_KEY)
-    if not path:
-        return None
-    if check_track_file_exists(path):
-        return path
-
-    await redis.eval(
-        _DELETE_RESERVATION_IF_MATCHES,
-        1,
-        NEXT_TRACK_RESERVATION_KEY,
-        path,
-    )
-    return None
-
-
-async def _reserve_next_path(redis, path: str) -> str | None:
-    if await redis.set(
-        NEXT_TRACK_RESERVATION_KEY,
-        path,
-        ex=NEXT_TRACK_RESERVATION_TTL_SEC,
-        nx=True,
-    ):
-        return path
-
-    reserved_path = await _get_reserved_next_path(redis)
-    if reserved_path is not None:
-        return reserved_path
-
-    if await redis.set(
-        NEXT_TRACK_RESERVATION_KEY,
-        path,
-        ex=NEXT_TRACK_RESERVATION_TTL_SEC,
-        nx=True,
-    ):
-        return path
-    return await _get_reserved_next_path(redis)
 
 
 @router.get("/next", response_class=PlainTextResponse)
@@ -94,7 +47,7 @@ async def get_next_track(
     """
     Endpoint T-30 appelé de façon asynchrone par Liquidsoap via request.dynamic.
     1. Valide le token de sécurité interne (si configuré).
-    2. Exécute le moteur Arc X=3.
+    2. Exécute le moteur Arc X=3 en excluant le dernier titre déjà renvoyé.
     3. Retourne le chemin du titre sélectionné sans le marquer comme diffusé.
        Une sélection vide renvoie 503; les erreurs inattendues restent des 5xx
        pour que Liquidsoap active son jingle de secours.
@@ -107,44 +60,42 @@ async def get_next_track(
             detail="Token d'authentification Liquidsoap invalide.",
         )
 
-    reserved_path = await _get_reserved_next_path(redis)
-    if reserved_path is not None:
-        logger.info("[Liquidsoap API] Réutilisation du prochain titre réservé : %s", reserved_path)
-        return f"{reserved_path}\n"
+    async with _next_selection_lock:
+        last_returned_raw = await redis.get(LAST_RETURNED_TRACK_ID_KEY)
+        exclude_track_ids = set()
+        if last_returned_raw is not None:
+            try:
+                exclude_track_ids.add(int(last_returned_raw))
+            except (TypeError, ValueError):
+                pass
 
-    # 2. Consolidation des votes et chargement des préférences du créneau
-    alpha, target_energy, target_tags, slot_tags = await get_selection_context(session, redis)
+        # 2. Consolidation des votes et chargement des préférences du créneau
+        alpha, target_energy, target_tags, slot_tags = await get_selection_context(session, redis)
 
-    # 3. Exécution du moteur Arc X=3 (Prochain Son)
-    arc_selection = await select_next_track_arc(
-        session,
-        alpha=alpha,
-        target_energy=target_energy,
-        target_tags=target_tags,
-        slot_tags=slot_tags,
-    )
-    selected_track = arc_selection[0] if arc_selection else None
-    arc_res = arc_selection[1] if arc_selection else None
-
-    if not selected_track or not selected_track.path:
-        logger.warning("[Liquidsoap API] Aucun morceau valide sélectionné par l'algorithme.")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Aucun morceau valide disponible pour la sélection.",
+        # 3. Exécution du moteur Arc X=3 (Prochain Son)
+        arc_selection = await select_next_track_arc(
+            session,
+            alpha=alpha,
+            target_energy=target_energy,
+            target_tags=target_tags,
+            slot_tags=slot_tags,
+            exclude_track_ids=exclude_track_ids,
         )
+        selected_track = arc_selection[0] if arc_selection else None
+        arc_res = arc_selection[1] if arc_selection else None
 
-    reserved_path = await _reserve_next_path(redis, selected_track.path)
-    if reserved_path is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Impossible de réserver le prochain morceau.",
+        if not selected_track or not selected_track.path:
+            logger.warning("[Liquidsoap API] Aucun morceau valide sélectionné par l'algorithme.")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Aucun morceau valide disponible pour la sélection.",
+            )
+
+        await redis.set(
+            LAST_RETURNED_TRACK_ID_KEY,
+            str(selected_track.id),
+            ex=LAST_RETURNED_TRACK_TTL_SEC,
         )
-    if reserved_path != selected_track.path:
-        logger.info(
-            "[Liquidsoap API] Une sélection concurrente a réservé le prochain titre : %s",
-            reserved_path,
-        )
-        return f"{reserved_path}\n"
 
     logger.info(
         f"[Liquidsoap API] Piste sélectionnée (Arc X=3) : ID={selected_track.id} | Titre='{selected_track.titre}' "
@@ -180,12 +131,6 @@ async def track_started(
     )
     track = res.scalars().first()
     if not track:
-        await redis.eval(
-            _DELETE_RESERVATION_IF_MATCHES,
-            1,
-            NEXT_TRACK_RESERVATION_KEY,
-            payload.path,
-        )
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Piste introuvable pour ce chemin.",
@@ -220,13 +165,11 @@ async def track_started(
     # L'ID actif n'est publié qu'après la persistance du démarrage.
     await redis.eval(
         _RECORD_STARTED_TRACK,
-        3,
+        2,
         "current_track_id",
         CURRENT_TRACK_STARTED_AT_KEY,
-        NEXT_TRACK_RESERVATION_KEY,
         str(track.id),
         str(round(payload.started_at * 1_000_000)),
-        payload.path,
     )
     # 3. Notifie l'UI WebSocket
     now_playing = await get_now_playing_data(session, redis)

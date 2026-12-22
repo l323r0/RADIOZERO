@@ -63,8 +63,10 @@ def _render(directory: Path):
         ("a", 440, 0.8, 8),
         ("b", 880, 0.8, 8),
         ("c", 1200, 0.8, 8),
-        ("low_a", 440, 0.05, 8),
-        ("low_b", 880, 0.05, 8),
+        ("low_a", 440, 0.02, 8),
+        ("low_b", 880, 0.02, 8),
+        ("medium_a", 440, 0.14, 8),
+        ("medium_b", 880, 0.14, 8),
         ("silent_b", 880, 0.0, 8),
         ("peak_a", 440, 0.95, 8),
         ("peak_b", 440, 0.95, 8),
@@ -73,12 +75,13 @@ def _render(directory: Path):
     ):
         _tone(directory / f"{name}.wav", frequency, amplitude, seconds)
 
-    for prefix, amplitude in (("filter_short", 0.4), ("filter_normal", 0.04)):
+    for prefix, amplitude in (("filter_short", 0.4), ("filter_normal", 0.02)):
         _two_tones(directory / f"{prefix}_a.wav", (200, 4000), amplitude)
         _two_tones(directory / f"{prefix}_b.wav", (100, 6000), amplitude)
 
     for name, tracks in {
         "short": ("a", "b"),
+        "medium": ("medium_a", "medium_b"),
         "normal": ("low_a", "low_b"),
         "silent": ("a", "silent_b"),
         "peak": ("peak_a", "peak_b"),
@@ -180,12 +183,15 @@ class AdaptiveCrossfadeTests(unittest.TestCase):
 
     def test_profiles_have_the_expected_audio_overlap(self):
         short = _read_audio(self.directory / "short.wav")
+        medium = _read_audio(self.directory / "medium.wav")
         normal = _read_audio(self.directory / "normal.wav")
         silent = _read_audio(self.directory / "silent.wav")
 
         self.assertAlmostEqual(len(short) / RATE, 15.0, delta=0.15)
         self.assertAlmostEqual(len(normal) / RATE, 13.5, delta=0.15)
         self.assertAlmostEqual(len(silent) / RATE, 13.5, delta=0.15)
+        self.assertGreater(len(medium), len(normal))
+        self.assertLess(len(medium), len(short))
         self.assertLess(_level(short, 6.25, 880), 0.005)
         self.assertGreater(_level(short, 7.5, 440), 0.05)
         self.assertGreater(_level(short, 7.5, 880), 0.05)
@@ -200,6 +206,11 @@ class AdaptiveCrossfadeTests(unittest.TestCase):
             self.assertAlmostEqual(
                 float(starts[1][1]) - float(starts[0][1]), seconds, delta=0.2
             )
+        medium_starts = _starts(self.log, "medium")
+        self.assertEqual([path for path, _ in medium_starts], ["medium_a.wav", "medium_b.wav"])
+        medium_gap = float(medium_starts[1][1]) - float(medium_starts[0][1])
+        self.assertGreater(medium_gap, 5.7)
+        self.assertLess(medium_gap, 6.8)
 
     def test_frequency_sweeps_in_both_directions_and_restore_full_band(self):
         for duration, early, midpoint, late, after in (
@@ -251,6 +262,23 @@ class AdaptiveCrossfadeTests(unittest.TestCase):
                             _level(volume, after, frequency),
                             delta=0.005,
                         )
+
+    def test_auto_mode_selects_type_from_edge_levels(self):
+        short_auto = _read_audio(self.directory / "filter_short_auto.wav")
+        short_low_high = _read_audio(self.directory / "filter_short_low_high.wav")
+        self.assertEqual(len(short_auto), len(short_low_high))
+        self.assertEqual(
+            max(abs(a - b) for a, b in zip(short_auto, short_low_high)),
+            0,
+        )
+
+        normal_auto = _read_audio(self.directory / "filter_normal_auto.wav")
+        normal_volume = _read_audio(self.directory / "filter_normal_volume.wav")
+        self.assertEqual(len(normal_auto), len(normal_volume))
+        self.assertEqual(
+            max(abs(a - b) for a, b in zip(normal_auto, normal_volume)),
+            0,
+        )
 
     def test_frequency_sweeps_do_not_clip_correlated_loud_inputs(self):
         for mode in ("low_high", "high_low"):
@@ -357,6 +385,18 @@ class AdaptiveCrossfadeTests(unittest.TestCase):
             samples = _decode_stream(self.directory)
             self.assertLess(_level(samples, 7.5, 660), 0.03)
             self.assertGreater(_level(samples, 7.5, 880), 0.05)
+
+    def test_double_rapid_skip_with_fx_never_repeats_same_track(self):
+        state, log = _run_radio_integration(self.directory, skip="double_skip")
+        self.assertNotIn("error", state, log)
+        self.assertTrue(state["skip_response"].startswith("Done."), log)
+        self.assertTrue(state["second_skip_response"].startswith("Done."), log)
+        started_paths = [entry["path"] for entry in state["started"]]
+        self.assertGreaterEqual(len(started_paths), 2, log)
+        for earlier, later in zip(started_paths, started_paths[1:]):
+            self.assertNotEqual(earlier, later, log)
+        for earlier, later in zip(state["next_responses"], state["next_responses"][1:]):
+            self.assertNotEqual(earlier, later, log)
 
 
 if __name__ == "__main__":

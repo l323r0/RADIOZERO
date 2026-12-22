@@ -10,6 +10,11 @@ def radio_crossfade_gate() =
     pending_rid() == ""
   end
 
+  def requested() =
+    pending_rid.set("__requested__")
+    pending_since.set(time())
+  end
+
   def prepared(m) =
     if m["filename"] == "" then
       log("Erreur: chemin absent pour une piste préparée.")
@@ -28,11 +33,16 @@ def radio_crossfade_gate() =
     if pending_rid() == m["rid"] then pending_rid.set("") end
   end
 
+  def reset() =
+    pending_rid.set("")
+    pending_since.set(0.)
+  end
+
   def wake_up() =
     if pending_rid() != "" then pending_since.set(time()) end
   end
 
-  { may_request = may_request, prepared = prepared, started = started, wake_up = wake_up }
+  { may_request = may_request, requested = requested, prepared = prepared, started = started, reset = reset, wake_up = wake_up }
 end
 
 def radio_observe_audible(source, callback) =
@@ -85,11 +95,19 @@ def radio_adaptive_transition(~transition_mode, a, b) =
     a_level = a.db_level
     b_level = b.db_level
     reliable = a_level >= -50. and a_level <= 0. and b_level >= -50. and b_level <= 0.
-    short = reliable and a_level >= -20. and b_level >= -20.
-    fade_duration = if short then 1. else 2.5 end
-    delay = if short then 1.5 else 0. end
+    edge_level = min(a_level, b_level)
+    fade_duration =
+      if not reliable then
+        2.5
+      else
+        ratio = max(0., min(1., (edge_level + 35.) / 23.))
+        2.5 - 1.5 * ratio
+      end
+    delay = max(0., 2.5 - fade_duration)
     mode =
-      if transition_mode == "random" then
+      if transition_mode == "auto" then
+        if reliable and edge_level >= -20. then "low_high" else "volume" end
+      elsif transition_mode == "random" then
         choice = random.int(min=0, max=3)
         if choice == 0 then "volume" elsif choice == 1 then "low_high" else "high_low" end
       else
@@ -131,7 +149,7 @@ def radio_adaptive_transition(~transition_mode, a, b) =
       override_type="radio_zero_ignore_fade_in_type",
       after_source
     )
-    if short then
+    if delay > 0. then
       after = sequence(merge=true, [blank(duration=delay), after])
       add(normalize=false, [after, before])
     else

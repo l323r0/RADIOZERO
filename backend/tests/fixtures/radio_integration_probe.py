@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 state = {
     "reservation": None,
     "next_index": 0,
+    "next_responses": [],
     "duplicates": [],
     "started": [],
     "stream_bytes": 0,
@@ -17,6 +18,7 @@ state = {
 lock = threading.Lock()
 first_started = threading.Event()
 paths = ["/media/a.wav", "/media/b.wav", "/media/c.wav"]
+double_skip_paths = ["/media/a.wav", "/media/b.wav", "/media/c.wav", "/media/low_a.wav", "/media/low_b.wav"]
 
 
 class Backend(BaseHTTPRequestHandler):
@@ -28,13 +30,22 @@ class Backend(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         with lock:
-            path = state["reservation"]
-            if path:
-                state["duplicates"].append(path)
-            elif state["next_index"] < len(paths):
-                path = paths[state["next_index"]]
-                state["next_index"] += 1
-                state["reservation"] = path
+            if os.environ.get("TEST_SKIP") == "double_skip":
+                if state["next_index"] < len(double_skip_paths):
+                    path = double_skip_paths[state["next_index"]]
+                    state["next_index"] += 1
+                else:
+                    path = None
+            else:
+                path = state["reservation"]
+                if path:
+                    state["duplicates"].append(path)
+                elif state["next_index"] < len(paths):
+                    path = paths[state["next_index"]]
+                    state["next_index"] += 1
+                    state["reservation"] = path
+            if path is not None:
+                state["next_responses"].append(path)
         if path is None:
             self.send_error(503)
             return
@@ -129,7 +140,13 @@ with open("/media/liquidsoap.log", "w", encoding="utf-8") as log:
             state["manual_push"] = telnet_command("help manual_fx.push")
             state["transition_push"] = telnet_command("help transition_fx.push")
             skip = os.environ.get("TEST_SKIP", "none")
-            if skip in ("with_fx", "without_fx"):
+            if skip == "double_skip":
+                time.sleep(2.5)
+                state["skip_response"] = telnet_command("radio.skip /media/fx/test fx.wav")
+                time.sleep(1.5)
+                state["second_skip_response"] = telnet_command("radio.skip /media/fx/test fx.wav")
+                time.sleep(12)
+            elif skip in ("with_fx", "without_fx"):
                 time.sleep(3)
                 command = "radio.skip /media/fx/test fx.wav" if skip == "with_fx" else "radio.skip"
                 state["skip_response"] = telnet_command(command)

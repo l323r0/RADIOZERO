@@ -315,17 +315,10 @@ def test_next_selection_is_reserved_until_started():
         async def eval(self, script, numkeys, *args):
             keys = args[:numkeys]
             values = args[numkeys:]
-            if numkeys == 1:
-                key = keys[0]
-                if self.values.get(key) == values[0]:
-                    del self.values[key]
-                    return 1
-                return 0
-            current_key, reservation_key = keys
-            track_id, path = values
+            current_key, started_at_key = keys
+            track_id, started_at = values
             self.values[current_key] = track_id
-            if self.values.get(reservation_key) == path:
-                del self.values[reservation_key]
+            self.values[started_at_key] = started_at
             return 1
 
     async def verify():
@@ -333,30 +326,32 @@ def test_next_selection_is_reserved_until_started():
         track_a = SimpleNamespace(id=1, titre="A", path="/audio/a.mp3")
         track_b = SimpleNamespace(id=2, titre="B", path="/audio/b.mp3")
         arc_result = SimpleNamespace(score=0.8, fallback_level=0, hard_cut_fx=False)
-        select_track = AsyncMock(side_effect=[(track_a, arc_result), (track_b, arc_result)])
+        captured_excludes = []
+
+        async def fake_select(_session, **kwargs):
+            excluded = set(kwargs.get("exclude_track_ids") or ())
+            captured_excludes.append(excluded)
+            chosen = track_b if track_a.id in excluded else track_a
+            return chosen, arc_result
+
         load_context = AsyncMock(return_value=(0.0, None, set(), set()))
 
         with (
             patch.object(liquidsoap, "get_selection_context", new=load_context),
-            patch.object(liquidsoap, "select_next_track_arc", new=select_track),
-            patch.object(liquidsoap, "check_track_file_exists", return_value=True),
+            patch.object(liquidsoap, "select_next_track_arc", new=fake_select),
         ):
             first, second = await asyncio.gather(
                 liquidsoap.get_next_track(x_api_token=None, session=None, redis=redis),
                 liquidsoap.get_next_track(x_api_token=None, session=None, redis=redis),
             )
-            third = await liquidsoap.get_next_track(
-                x_api_token=None, session=None, redis=redis
-            )
 
-        assert first == second
-        assert first.strip() in {track_a.path, track_b.path}
-        assert redis.values[liquidsoap.NEXT_TRACK_RESERVATION_KEY] == first.strip()
-        assert third == first
-        assert select_track.await_count == 2
+        assert first == f"{track_a.path}\n"
+        assert second == f"{track_b.path}\n"
+        assert captured_excludes == [set(), {track_a.id}]
+        assert redis.values[liquidsoap.LAST_RETURNED_TRACK_ID_KEY] == str(track_b.id)
 
     asyncio.run(verify())
-    print("SUCCESS: Les appels /next concurrents réutilisent une seule réservation.")
+    print("SUCCESS: Deux appels /next consécutifs ou concurrents ne renvoient jamais le même titre.")
 
 
 def test_file_availability_and_jit_disqualification():
@@ -621,21 +616,12 @@ def test_play_history_is_recorded_when_track_starts():
                     del self.values[key]
                     return 1
                 return 0
-            if numkeys == 3:
-                current_key, started_at_key, reservation_key = keys
-                track_id, started_at, path = values
-                current_started_at = int(self.values.get(started_at_key, 0))
-                if int(started_at) >= current_started_at:
-                    self.values[current_key] = track_id
-                    self.values[started_at_key] = started_at
-                if self.values.get(reservation_key) == path:
-                    del self.values[reservation_key]
-                return 1
-            current_key, reservation_key = keys
-            track_id, path = values
-            self.values[current_key] = track_id
-            if self.values.get(reservation_key) == path:
-                del self.values[reservation_key]
+            current_key, started_at_key = keys
+            track_id, started_at = values
+            current_started_at = int(self.values.get(started_at_key, 0))
+            if int(started_at) >= current_started_at:
+                self.values[current_key] = track_id
+                self.values[started_at_key] = started_at
             return 1
 
     async def verify():
@@ -669,7 +655,7 @@ def test_play_history_is_recorded_when_track_starts():
             started_at = 1_700_000_000.125
             started_session = FakeSession([[selected], []])
             redis = FakeRedis()
-            redis.values[liquidsoap.NEXT_TRACK_RESERVATION_KEY] = path
+            redis.values[liquidsoap.LAST_RETURNED_TRACK_ID_KEY] = str(selected.id)
 
             async def no_now_playing(session, redis):
                 return {}
@@ -703,14 +689,13 @@ def test_play_history_is_recorded_when_track_starts():
             assert redis.values[liquidsoap.CURRENT_TRACK_STARTED_AT_KEY] == str(
                 round(started_at * 1_000_000)
             )
-            assert liquidsoap.NEXT_TRACK_RESERVATION_KEY not in redis.values
+            assert redis.values[liquidsoap.LAST_RETURNED_TRACK_ID_KEY] == str(selected.id)
 
             history_entry = history_entries[0]
             started_session.results.extend(
                 [[selected], [history_entry]]
             )
-            next_path = "/tmp/next-track.mp3"
-            redis.values[liquidsoap.NEXT_TRACK_RESERVATION_KEY] = next_path
+            redis.values[liquidsoap.LAST_RETURNED_TRACK_ID_KEY] = "999"
             with (
                 patch.object(liquidsoap, "get_now_playing_data", no_now_playing),
                 patch.object(liquidsoap.manager, "broadcast", no_broadcast),
@@ -725,7 +710,7 @@ def test_play_history_is_recorded_when_track_starts():
             assert selected.play_count == 1
             assert sum(isinstance(item, PlayHistory) for item in started_session.added) == 1
             assert started_session.commits == 2
-            assert redis.values[liquidsoap.NEXT_TRACK_RESERVATION_KEY] == next_path
+            assert redis.values[liquidsoap.LAST_RETURNED_TRACK_ID_KEY] == "999"
 
             newer_started_at = started_at + 1
             redis.values["current_track_id"] = "999"
@@ -748,7 +733,7 @@ def test_play_history_is_recorded_when_track_starts():
             assert redis.values[liquidsoap.CURRENT_TRACK_STARTED_AT_KEY] == str(
                 round(newer_started_at * 1_000_000)
             )
-            assert redis.values[liquidsoap.NEXT_TRACK_RESERVATION_KEY] == next_path
+            assert redis.values[liquidsoap.LAST_RETURNED_TRACK_ID_KEY] == "999"
 
             try:
                 await liquidsoap.track_started(
@@ -864,8 +849,15 @@ def test_votes_and_creneau_feed_selection_intent():
         assert history.target_energy == 3.67
         assert history.total_votes == 3
 
-        listener_input = VoteInput(energie=4, tags=["house", "disco"])
-        assert listener_input.tags == ["house", "disco"]
+        listener_input = VoteInput(energie=4, tags=["house", "disco", "jazz", "funk", "techno"])
+        assert listener_input.tags == ["house", "disco", "jazz", "funk", "techno"]
+        for forbidden_energy in (1, 5):
+            try:
+                VoteInput(energie=forbidden_energy, tags=[])
+            except Exception:
+                pass
+            else:
+                raise AssertionError(f"energie={forbidden_energy} doit être refusé.")
 
         audience_favorite = SimpleNamespace(energie=5, tags="house")
         other_track = SimpleNamespace(energie=1, tags="rock")

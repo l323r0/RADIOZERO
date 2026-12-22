@@ -46,17 +46,18 @@ LOTS   :  L1(✔) ─► L2(✔) ─► L3(◐) ─► L4(◐) ─► L5(✔) �
 ### Lot 5 · Console Maître Minimale & `on_master_skip()` — `✔`
 
 - **Acquis** :
-  - `backend/app/api/v1/master.py` : `GET /status`, `POST /skip` (demande de skip à Liquidsoap; le titre suivant est choisi par `/liquidsoap/next`), déclenchement manuel FX mis en file Liquidsoap à la prochaine frontière de piste.
-  - `backend/app/services/liquidsoap_control.py` : contrôle des fichiers FX et accusé de réception de `manual_fx.push` / `transition_fx.push`.
+  - `backend/app/api/v1/master.py` : `GET /status`, `POST /skip` (demande de skip avec FX disponible facultatif ; le titre suivant est choisi par `/liquidsoap/next`). Le déclenchement manuel des FX est désactivé.
+  - `backend/app/services/liquidsoap_control.py` : contrôle des fichiers FX et accusé de réception de la commande `radio.skip`.
   - `frontend/src/components/AdminConsole.vue` + fallback SPA `frontend/nginx.conf` (`/admin` accessible).
-- **Validation** : le retour API confirme une mise en file, pas seulement une notification WebSocket ; un FX absent ou un échec Liquidsoap est signalé.
+- **Validation** : le retour API confirme l'acceptation du skip par Liquidsoap, pas la lecture effective du FX ; un FX absent ne bloque pas le skip et un échec Liquidsoap est signalé.
 
 ### Lot 6 · `Prochaine Transition` & `Prochain Jingle` + Worker FFmpeg `T-15s` — `◐`
 
 - **Acquis** :
-  - `backend/app/services/transitions.py` : sélection probabiliste d'un FX disponible pour la transition, avec fallback `CROSSFADE_SIMPLE`.
-  - `backend/app/api/v1/liquidsoap.py` : met en file le FX de transition avant le titre réservé; les FX `transition_up` / `transition_down` seulement sont candidats.
-  - `docker/liquidsoap/radio.liq` : lit les files `manual_fx` puis `transition_fx` entre les titres, sans interrompre une piste en cours.
+  - `backend/app/services/transitions.py` : fonctions historiques de planification de transition et de jingle, non utilisées pour déclencher des FX en programmation normale.
+  - `backend/app/api/v1/liquidsoap.py` : réserve le prochain titre sans mettre de FX en file.
+  - `docker/liquidsoap/radio.liq` : accepte un FX uniquement dans la commande de skip et le lit comme clip autonome.
+  - `docker/liquidsoap/adaptive_crossfade.liq` : fondu volume ou balayage fréquentiel dans les deux sens, choisi aléatoirement entre morceaux, sur 1 s ou 2,5 s selon les niveaux.
 - **Reste** : pré-rendu FFmpeg `T-15s` et Watchdog `T-5s` de `render_worker.py` non intégrés ; le bêta joue le clip FX source dans sa durée native comme pont entre deux titres.
 
 ---
@@ -72,7 +73,7 @@ LOTS   :  L1(✔) ─► L2(✔) ─► L3(◐) ─► L4(◐) ─► L5(✔) �
 ### Lot 8 · Interface Web `MODE FULL` & `MODE ECO` — `◐`
 
 - **Acquis** :
-  - `frontend/src/App.vue` : `MODE FULL` + switch `ÉCO`, zone centrale `clamp()`, 3 tags max, crédit `Proposé par`, drawers `HISTORIQUE` / `INFLUENCER` (potard Énergie debouncé, nuage des 21 tags, projection, feedback, compte à rebours `T-30s`).
+  - `frontend/src/App.vue`, `frontend/index.html`, `frontend/src/components/AdminConsole.vue` : rework style suisse minimaliste 3 couleurs (`#000000` noir, `#F4E4C1` blanc chaud 2700 K, `#E02418` rouge), fontes systèmes, angles droits et zéro emoji ; `MODE FULL` + switch `ECO`, `SKIP` épuré sans message parasite d'attente, crédit `PROPOSE PAR` sans `Choisi pour`, trajectoire estimée affichée sur la scène principale uniquement si un vote est en cours, drawers `HISTORIQUE` / `INFLUENCER`.
 - **Reste** : ouvrir l'accès aux **5 profils de confiance** sur Tailscale.
 
 ### Lot 9 · Créneaux Dédiés & Boîte à Propositions (`Capability URL`) — `◐`

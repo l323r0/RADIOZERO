@@ -4,7 +4,6 @@ from fastapi import APIRouter, Depends, Header, HTTPException, status
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 import redis.asyncio as aioredis
 
@@ -12,14 +11,12 @@ from app.api.v1.radio import get_now_playing_data
 from app.api.v1.websockets import manager
 from app.core.config import settings
 from app.core.database import get_db_session, get_redis
-from app.models.track import FX, PlayHistory, Track
-from app.services.liquidsoap_control import enqueue_liquidsoap_fx, is_fx_file_available
+from app.models.track import PlayHistory, Track
 from app.services.selection_context import (
     consolidate_outgoing_votes as _consolidate_outgoing_votes,
     get_selection_context,
 )
 from app.services.scoring import check_track_file_exists, select_next_track_arc
-from app.services.transitions import algo_prochaine_transition
 
 logger = logging.getLogger("radio.api.liquidsoap")
 
@@ -88,48 +85,6 @@ async def _reserve_next_path(redis, path: str) -> str | None:
     return await _get_reserved_next_path(redis)
 
 
-async def _queue_transition_fx(
-    session: AsyncSession,
-    redis: aioredis.Redis,
-    track_b: Track,
-    hard_cut: bool,
-) -> None:
-    current_track_id = await redis.get("current_track_id")
-    if not current_track_id:
-        return
-
-    try:
-        current_track_id = int(current_track_id)
-    except (TypeError, ValueError):
-        logger.warning("[Liquidsoap FX] Identifiant de piste active invalide; transition sans FX.")
-        return
-
-    track_result = await session.execute(select(Track).where(Track.id == current_track_id))
-    track_a = track_result.scalars().first()
-    if not track_a:
-        return
-
-    fx_result = await session.execute(
-        select(FX).where(
-            FX.is_available.is_(True),
-            FX.event_type.in_(("transition_up", "transition_down")),
-        )
-    )
-    fx_samples = [
-        fx for fx in fx_result.scalars().all()
-        if is_fx_file_available(fx.path)
-    ]
-    plan = algo_prochaine_transition(track_a, track_b, fx_samples, hard_cut=hard_cut)
-    if not plan.fx_path:
-        return
-
-    if not await enqueue_liquidsoap_fx("transition_fx", plan.fx_path):
-        logger.warning(
-            "[Liquidsoap FX] Transition FX '%s' non mise en file; le titre suivant reste programmé.",
-            plan.fx_name,
-        )
-
-
 @router.get("/next", response_class=PlainTextResponse)
 async def get_next_track(
     x_api_token: str | None = Header(None),
@@ -190,16 +145,6 @@ async def get_next_track(
             reserved_path,
         )
         return f"{reserved_path}\n"
-
-    try:
-        await _queue_transition_fx(
-            session,
-            redis,
-            selected_track,
-            hard_cut=bool(getattr(arc_res, "hard_cut_fx", False)),
-        )
-    except SQLAlchemyError as err:
-        logger.warning("[Liquidsoap FX] Erreur de sélection du FX; le titre reste programmé : %s", err)
 
     logger.info(
         f"[Liquidsoap API] Piste sélectionnée (Arc X=3) : ID={selected_track.id} | Titre='{selected_track.titre}' "

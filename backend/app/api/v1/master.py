@@ -1,20 +1,21 @@
 """
-Endpoints Console Maître (Lot 5). Le skip est ouvert en bêta; les triggers
-jingle/FX et la lecture d'état sont protégés par X-Api-Token.
+Endpoints Console Maître (Lot 5). Le skip est ouvert en bêta; le trigger
+jingle et la lecture d'état sont protégés par X-Api-Token.
 """
 import logging
+import random
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 import redis.asyncio as aioredis
-import asyncio
 
 from app.api.v1.websockets import manager
 from app.core.config import settings
 from app.core.database import get_db_session, get_redis
 from app.models.track import FX, Jingle
 from app.services.match_matrix import match_matrix
-from app.services.liquidsoap_control import enqueue_liquidsoap_fx, is_fx_file_available
+from app.services.liquidsoap_control import is_fx_file_available, request_liquidsoap_skip
 
 logger = logging.getLogger("radio.api.master")
 
@@ -44,29 +45,32 @@ async def get_master_status(
     }
 
 
-async def _trigger_liquidsoap_skip() -> bool:
-    """Envoie 'automation.skip' à Liquidsoap via son port Telnet interne (1234)."""
-    try:
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection("liquidsoap", 1234),
-            timeout=2.0,
-        )
-        writer.write(b"automation.flush_and_skip\nquit\n")
-        await writer.drain()
-        writer.close()
-        await writer.wait_closed()
-        return True
-    except Exception as err:
-        logger.warning(f"[Master Skip] Erreur Telnet Liquidsoap : {err}")
-        return False
-
 @router.post("/skip")
 async def on_master_skip(
     x_api_token: str | None = Header(None),
+    session: AsyncSession = Depends(get_db_session),
 ):
     # Beta : skip ouvert à tous (réactiver _verify_master_token(x_api_token) en prod)
 
-    if not await _trigger_liquidsoap_skip():
+    fx_path = None
+    try:
+        result = await session.execute(
+            select(FX).where(
+                FX.is_available.is_(True),
+                FX.event_type.in_(("transition_up", "transition_down")),
+            )
+        )
+        available_fx = [
+            fx for fx in result.scalars().all() if is_fx_file_available(fx.path)
+        ]
+        if available_fx:
+            fx_path = random.choice(available_fx).path
+        else:
+            logger.info("[Master Skip] Aucun FX disponible; skip sans FX.")
+    except SQLAlchemyError as err:
+        logger.warning("[Master Skip] Sélection du FX impossible; skip sans FX : %s", err)
+
+    if not await request_liquidsoap_skip(fx_path):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Impossible de transmettre le skip à Liquidsoap.",
@@ -80,25 +84,13 @@ async def on_master_skip(
 async def trigger_fx(
     fx_id: int,
     x_api_token: str | None = Header(None),
-    session: AsyncSession = Depends(get_db_session),
 ):
-    """Met un FX en file pour lecture à la prochaine frontière de piste."""
+    """Les FX sont réservés aux demandes de skip."""
     _verify_master_token(x_api_token)
-    res = await session.execute(select(FX).where(FX.id == fx_id))
-    fx = res.scalars().first()
-    if not fx:
-        raise HTTPException(status_code=404, detail="FX introuvable.")
-
-    if not fx.is_available or not is_fx_file_available(fx.path):
-        raise HTTPException(status_code=409, detail="FX indisponible.")
-    if not await enqueue_liquidsoap_fx("manual_fx", fx.path):
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Impossible de mettre le FX en file dans Liquidsoap.",
-        )
-
-    await manager.broadcast({"event": "manual_fx", "fx_id": fx.id, "name": fx.name, "path": fx.path})
-    return {"status": "queued", "type": "fx", "id": fx.id, "name": fx.name, "path": fx.path}
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail=f"Le FX {fx_id} ne peut être déclenché que par une demande de skip.",
+    )
 
 
 @router.post("/jingle/{jingle_id}")

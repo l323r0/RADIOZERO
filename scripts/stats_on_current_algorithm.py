@@ -5,6 +5,7 @@ import argparse
 import asyncio
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -17,7 +18,7 @@ from sqlalchemy import desc, select, text
 
 from app.core.database import engine
 from app.models.track import PlayHistory, Track
-from app.services.arc_engine import algo_prochain_son
+from app.services.arc_engine import _is_eligible, algo_prochain_son
 from app.services.match_matrix import MatchMatrix
 from app.services.scoring import check_track_file_exists
 
@@ -138,9 +139,11 @@ def artist_key(artist):
     return key if key != "inconnu" else ""
 
 
-def simulate(tracks, current, history, count, seed, start, file_exists):
+def simulate(tracks, current, history, count, seed, start, file_exists, intentions=None):
     if not tracks:
         raise ValueError("Aucun titre actif et disponible dans le catalogue.")
+    if intentions is not None and len(intentions) != count:
+        raise ValueError("Le nombre d'intentions doit correspondre au nombre de titres.")
 
     random.seed(seed)
     candidates = list(tracks)
@@ -155,6 +158,7 @@ def simulate(tracks, current, history, count, seed, start, file_exists):
     recent = list(history[:15])
 
     for index in range(count):
+        target_energy, target_tags = intentions[index] if intentions is not None else (None, set())
         while candidates:
             artists = Counter(filter(None, (artist_key(a) for a in recent[:15])))
             short_artists = Counter(filter(None, (artist_key(a) for a in recent[:7])))
@@ -165,8 +169,8 @@ def simulate(tracks, current, history, count, seed, start, file_exists):
                 recent_artists=artists,
                 recent_artists_short=short_artists,
                 alpha=0.0,
-                target_energy=None,
-                target_tags=set(),
+                target_energy=target_energy,
+                target_tags=target_tags,
                 slot_tags=set(),
                 matrix=matrix,
             )
@@ -184,6 +188,17 @@ def simulate(tracks, current, history, count, seed, start, file_exists):
         if duration is None or not math.isfinite(duration) or duration <= 0:
             raise ValueError(f"Durée invalide pour le titre {winner.id} : {duration!r}.")
 
+        exclude_ids = {current.id} if current is not None else set()
+        eligible = [
+            track for track in candidates
+            if _is_eligible(
+                track, now, artists, result.fallback_level, exclude_ids, short_artists
+            )
+        ]
+        if not eligible or all(track.id != winner.id for track in eligible):
+            raise ValueError("Le titre sélectionné n'appartient pas aux candidats éligibles.")
+        eligible_tags = Counter(tag for track in eligible for tag in tags_of(track))
+
         records.append({
             "position": index + 1,
             "started_at": now.isoformat() + "Z",
@@ -199,6 +214,8 @@ def simulate(tracks, current, history, count, seed, start, file_exists):
             "fallback": result.fallback_level,
             "hard_cut": result.hard_cut_fx,
             "trajectoire_ids": [track.id for track in result.trajectoire],
+            "candidats_eligibles": len(eligible),
+            "tags_candidats_eligibles": dict(sorted(eligible_tags.items())),
         })
         winner.last_played_date = now
         winner.play_count = (winner.play_count or 0) + 1
@@ -245,7 +262,7 @@ def sequence_repeats(records):
     return output
 
 
-def build_report(tracks, records, missing, seed, start, window):
+def build_report(tracks, records, missing, seed, start, window, snapshot_id=None):
     catalog_tags = Counter(tag for track in tracks for tag in tags_of(track))
     selected_tags = Counter(tag for record in records for tag in record["tags"])
     all_tags = sorted(set(catalog_tags) | set(selected_tags))
@@ -256,6 +273,7 @@ def build_report(tracks, records, missing, seed, start, window):
             "seed": seed,
             "debut_utc": start.isoformat() + "Z",
             "fenetre_titres": window,
+            "instantane_id": snapshot_id,
             "contexte": "Sans votes ni créneaux ; durées des titres sans FX ni jingles.",
             "avertissement": (
                 "Les tags décrivent les titres choisis : ils ne prouvent pas la cause du choix. "
@@ -335,11 +353,16 @@ async def main():
     else:
         snapshot = json.loads(args.snapshot.read_text(encoding="utf-8"))
     tracks, current, history, start, availability = read_snapshot(snapshot)
+    snapshot_id = hashlib.sha256(
+        json.dumps(snapshot, sort_keys=True, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    ).hexdigest()
     catalog_tags = [track_copy(track) for track in tracks]
     records, missing = simulate(
         tracks, current, history, args.count, args.seed, start, availability.__getitem__
     )
-    report = build_report(catalog_tags, records, missing, args.seed, start, args.window)
+    report = build_report(
+        catalog_tags, records, missing, args.seed, start, args.window, snapshot_id
+    )
     data = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False)
     template = Path(__file__).with_name("stats_report_template.html").read_text(encoding="utf-8")
     embedded_data = data.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")

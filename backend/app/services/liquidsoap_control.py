@@ -1,11 +1,9 @@
 import asyncio
 import logging
 import os
-from typing import Literal
 
 logger = logging.getLogger("radio.liquidsoap_control")
 
-FX_QUEUE_ID = Literal["manual_fx", "transition_fx"]
 FX_DIRECTORY = "/media/fx"
 MAX_TELNET_RESPONSE_LINES = 16
 
@@ -37,10 +35,10 @@ async def _read_telnet_response(reader: asyncio.StreamReader) -> bytes:
     raise ValueError("Réponse Telnet Liquidsoap incomplète.")
 
 
-async def enqueue_liquidsoap_fx(queue_id: FX_QUEUE_ID, path: str) -> bool:
-    if not is_fx_file_available(path):
-        logger.warning("[Liquidsoap FX] Refus de mettre en file un chemin FX absent ou invalide.")
-        return False
+async def request_liquidsoap_skip(fx_path: str | None) -> bool:
+    if fx_path and not is_fx_file_available(fx_path):
+        logger.warning("[Liquidsoap Skip] FX absent ou invalide; skip sans FX.")
+        fx_path = None
 
     writer = None
     try:
@@ -48,11 +46,12 @@ async def enqueue_liquidsoap_fx(queue_id: FX_QUEUE_ID, path: str) -> bool:
             asyncio.open_connection("liquidsoap", 1234),
             timeout=2.0,
         )
-        writer.write(f"{queue_id}.push {os.path.realpath(path)}\n".encode("utf-8"))
+        argument = f" {os.path.realpath(fx_path)}" if fx_path else ""
+        writer.write(f"radio.skip{argument}\n".encode("utf-8"))
         await writer.drain()
         response = await _read_telnet_response(reader)
     except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, ValueError) as err:
-        logger.warning("[Liquidsoap FX] Impossible d'ajouter le FX à la file %s : %s", queue_id, err)
+        logger.warning("[Liquidsoap Skip] Impossible de transmettre le skip : %s", err)
         return False
     finally:
         if writer is not None:
@@ -60,12 +59,12 @@ async def enqueue_liquidsoap_fx(queue_id: FX_QUEUE_ID, path: str) -> bool:
             try:
                 await writer.wait_closed()
             except OSError as err:
-                logger.debug("[Liquidsoap FX] Fermeture de connexion Telnet : %s", err)
+                logger.debug("[Liquidsoap Skip] Fermeture de connexion Telnet : %s", err)
 
-    request_id = response.decode("utf-8", errors="replace").splitlines()
-    if not request_id or not request_id[0].strip().isdigit():
-        logger.warning("[Liquidsoap FX] Réponse inattendue de la file %s : %r", queue_id, response)
+    lines = response.decode("utf-8", errors="replace").splitlines()
+    if not lines or lines[0].strip() != "Done.":
+        logger.warning("[Liquidsoap Skip] Réponse inattendue : %r", response)
         return False
 
-    logger.info("[Liquidsoap FX] FX mis en file %s (requête %s).", queue_id, request_id[0].strip())
+    logger.info("[Liquidsoap Skip] Skip accepté%s.", " avec FX" if fx_path else " sans FX")
     return True

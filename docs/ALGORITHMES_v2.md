@@ -368,7 +368,7 @@ fn algo_prochain_effet(B1: Track, cpu_overload: bool) -> EffectPlan:
 
 Chaîne audio stricte : **`Fin A (outro_cue_sec) → [Transition / HARD_CUT_FX] → [Jingle (si BETWEEN_A_B1)] → B1 ([Ducking Jingle] + [Effet 20-80%])`**.
 
-**État bêta implémenté** : le déclenchement manuel est placé dans `manual_fx`; la sélection automatique peut placer un FX `transition_up` / `transition_down` dans `transition_fx` avant le titre réservé. Liquidsoap lit ces files à une frontière de piste, dans cet ordre, puis reprend l'automation. Si aucun FX n'est disponible ou si sa mise en file échoue, le titre reste programmé et la transition se fait sans FX. Le pré-rendu FFmpeg et le mixage décrit ci-dessous restent une cible ultérieure; le bêta joue le clip FX source dans sa durée native.
+**État bêta implémenté** : aucun FX n'est sélectionné lors d'un enchaînement normal et le déclenchement manuel est désactivé. À chaque demande de skip, le backend tente de choisir un FX `transition_up` / `transition_down` disponible et transmet la commande à Liquidsoap ; si aucun FX n'est disponible, le skip reste possible. Le clip est joué seul, à sa durée native ; sa lecture peut être différée si le titre suivant est déjà préparé. Entre deux morceaux musicaux, Liquidsoap applique un fondu adaptatif (`1 s` ou `2,5 s` selon les niveaux) choisi à parts égales entre volume seul, balayage passe-bas A / passe-haut B et l'inverse (jamais sur les FX). Le pré-rendu FFmpeg décrit ci-dessous reste une cible ultérieure.
 
 ```python
 # --- Timeline Nominale ---

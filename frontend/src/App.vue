@@ -7,13 +7,14 @@
         <span class="brand">RADIO-ZERO</span>
         <div class="top-actions">
           <button class="pill" @click="isEco = !isEco">
-            {{ isEco ? "FULL" : "ÉCO" }}
+            {{ isEco ? "FULL" : "ECO" }}
           </button>
-          <button class="pill" :disabled="isSkipping" @click="triggerSkip">
-            {{ isSkipping ? "SKIP…" : "⏭ SKIP" }}
+          <button class="pill skip-pill" :disabled="isSkipping" @click="triggerSkip">
+            SKIP
           </button>
           <button
             class="pill"
+            :class="{ active: activeDrawer === 'menu' }"
             @click="activeDrawer = activeDrawer === 'menu' ? null : 'menu'"
           >
             MENU
@@ -25,7 +26,7 @@
         <p v-if="creneauLabel" class="creneau-banner">{{ creneauLabel }}</p>
 
         <h1 class="track-title">
-          {{ currentTrack?.titre || "En attente de flux…" }}
+          {{ currentTrack?.titre || "EN ATTENTE DE FLUX" }}
         </h1>
         <p class="track-artist">{{ currentTrack?.artiste || "RADIO-ZERO" }}</p>
 
@@ -36,13 +37,18 @@
         </div>
 
         <p v-if="currentTrack" class="credit-line">
-          Proposé par {{ currentTrack.propose_par || "RADIO-ZERO" }}
-          <template v-if="trackReason">
-            · Choisi pour : {{ trackReason }}</template
-          >
+          PROPOSE PAR {{ currentTrack.propose_par || "RADIO-ZERO" }}
         </p>
 
-        <button class="play-btn" @click="toggleAudio">
+        <p v-if="totalVotes > 0" class="projection stage-projection">
+          {{ projectionSummary }}
+        </p>
+
+        <button
+          class="play-btn"
+          :class="{ playing: isPlaying }"
+          @click="toggleAudio"
+        >
           {{ audioStatusLabel }}
         </button>
         <p v-if="skipFeedback" class="feedback skip-feedback">
@@ -53,12 +59,14 @@
       <footer v-if="!isEco" class="bottom-bar">
         <button
           class="drawer-btn"
+          :class="{ active: activeDrawer === 'history' }"
           @click="activeDrawer = activeDrawer === 'history' ? null : 'history'"
         >
           HISTORIQUE
         </button>
         <button
           class="drawer-btn"
+          :class="{ active: activeDrawer === 'influence' }"
           @click="
             activeDrawer = activeDrawer === 'influence' ? null : 'influence'
           "
@@ -68,7 +76,7 @@
       </footer>
 
       <footer v-else class="bottom-bar eco-footer">
-        <span>« La radio influencée par son public »</span>
+        <span>RADIO INFLUENCEE PAR SON PUBLIC</span>
       </footer>
 
       <section v-if="activeDrawer === 'menu'" class="drawer">
@@ -122,12 +130,7 @@
         </div>
 
         <p class="projection">
-          Trajectoire estimée :
-          {{
-            projectionTags.length
-              ? projectionTags.join(", ")
-              : visibleTags.join(", ") || "dérive libre"
-          }}… — votez pour la dévier · {{ totalVotes }} vote(s) considéré(s)
+          {{ projectionSummary }}
         </p>
         <p v-if="voteFeedback" class="feedback">{{ voteFeedback }}</p>
       </section>
@@ -220,17 +223,17 @@ const visibleTags = computed(() => {
 
 const projectionTags = ref([]);
 
-const trackReason = computed(() => {
-  if (currentTrack.value?.raison) return currentTrack.value.raison;
-  if (currentTrack.value?.bpm)
-    return `${Math.round(currentTrack.value.bpm)} BPM`;
-  return "";
+const projectionSummary = computed(() => {
+  const tags = projectionTags.value.length
+    ? projectionTags.value.join(", ")
+    : visibleTags.value.join(", ") || "dérive libre";
+  return `Trajectoire estimée : ${tags}… — votez pour la dévier · ${totalVotes.value} vote(s) considéré(s)`;
 });
 
 const audioStatusLabel = computed(() => {
   if (isConnecting.value)
-    return streamReconnectAttempts.value ? "Reconnexion…" : "Connexion…";
-  return isPlaying.value ? "⏸ PAUSE" : "▶ LECTURE";
+    return streamReconnectAttempts.value ? "RECONNEXION" : "CONNEXION";
+  return isPlaying.value ? "PAUSE / EN DIRECT" : "LECTURE";
 });
 
 const countdownLabel = computed(
@@ -250,7 +253,6 @@ async function triggerSkip() {
     const data = await res.json();
     if (data.status !== "skip_requested")
       throw new Error("Réponse de skip inattendue");
-    skipFeedback.value = "Skip demandé; attente du prochain titre.";
   } catch (err) {
     skipFeedback.value = `Erreur skip : ${err.message}`;
   } finally {
@@ -449,142 +451,265 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  background: #0d0d0f;
-  color: #f4f4f5;
+  background: #000000;
+  color: #f4e4c1;
   font-family:
-    system-ui,
-    -apple-system,
-    sans-serif;
-  padding: 1rem 1.25rem;
+    ui-monospace,
+    "Cascadia Mono",
+    "DejaVu Sans Mono",
+    monospace;
+  padding: 0;
   box-sizing: border-box;
+  font-variant-numeric: tabular-nums;
 }
 .top-bar,
 .bottom-bar {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  gap: 0.75rem;
+  align-items: stretch;
+  border-bottom: 2px solid #f4e4c1;
+}
+.bottom-bar {
+  border-bottom: none;
+  border-top: 2px solid #f4e4c1;
 }
 .brand {
   font-weight: 800;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.16em;
+  padding: 0.9rem 1.25rem;
+  display: flex;
+  align-items: center;
 }
 .top-actions {
   display: flex;
-  gap: 0.5rem;
 }
 .pill,
 .drawer-btn,
 .play-btn,
 .cloud-tag {
-  border: 1px solid #3f3f46;
-  background: #18181b;
-  color: #f4f4f5;
-  border-radius: 999px;
-  padding: 0.4rem 0.85rem;
+  border: none;
+  border-left: 1px solid #f4e4c1;
+  background: #000000;
+  color: #f4e4c1;
+  border-radius: 0;
+  padding: 0.85rem 1.15rem;
   cursor: pointer;
   text-decoration: none;
-  font-size: 0.85rem;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.pill.active,
+.drawer-btn.active {
+  background: #f4e4c1;
+  color: #000000;
+}
+.drawer-btn {
+  flex: 1;
+  text-align: left;
+  border-left: none;
+}
+.drawer-btn + .drawer-btn {
+  border-left: 2px solid #f4e4c1;
 }
 .center-stage {
-  text-align: center;
-  max-width: 780px;
-  margin: auto;
-  padding: 2rem 0;
+  text-align: left;
+  width: 100%;
+  max-width: 960px;
+  margin: auto 0;
+  padding: 2.5rem 1.5rem;
 }
 .creneau-banner {
-  font-size: 0.85rem;
-  color: #fbbf24;
-  margin-bottom: 0.75rem;
+  display: inline-block;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #000000;
+  background: #e02418;
+  padding: 0.25rem 0.6rem;
+  margin: 0 0 1.25rem;
 }
 .track-title {
-  font-size: clamp(1.75rem, 5vw, 3.75rem);
-  margin: 0.25rem 0;
-  line-height: 1.08;
+  font-family:
+    system-ui,
+    -apple-system,
+    "Helvetica Neue",
+    Arial,
+    sans-serif;
+  font-size: clamp(2.1rem, 6.5vw, 4.75rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  margin: 0;
+  line-height: 0.98;
+  text-transform: uppercase;
 }
 .track-artist {
-  font-size: clamp(1rem, 2.5vw, 1.6rem);
-  color: #a1a1aa;
-  margin: 0.25rem 0 1rem;
+  font-family:
+    system-ui,
+    -apple-system,
+    "Helvetica Neue",
+    Arial,
+    sans-serif;
+  font-size: clamp(1.05rem, 2.4vw, 1.65rem);
+  font-weight: 600;
+  color: #f4e4c1;
+  margin: 0.65rem 0 1.5rem;
+  padding-bottom: 1rem;
+  border-bottom: 2px solid #f4e4c1;
 }
 .tags-row {
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 0.5rem;
   flex-wrap: wrap;
-  margin-bottom: 0.75rem;
+  margin-bottom: 1rem;
 }
 .tag-pill {
-  border: 1px solid #3f3f46;
-  border-radius: 999px;
-  padding: 0.2rem 0.65rem;
-  font-size: 0.8rem;
-  color: #d4d4d8;
+  border: 1px solid #f4e4c1;
+  border-radius: 0;
+  padding: 0.25rem 0.6rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #f4e4c1;
 }
 .credit-line {
-  font-size: 0.9rem;
-  color: #a1a1aa;
-  margin-bottom: 1.5rem;
+  font-size: 0.8rem;
+  letter-spacing: 0.06em;
+  color: #f4e4c1;
+  margin: 0 0 1.75rem;
 }
 .play-btn {
-  padding: 0.7rem 1.8rem;
-  font-size: 1rem;
-  font-weight: 600;
-  background: #f4f4f5;
-  color: #0d0d0f;
+  border: 2px solid #f4e4c1;
+  padding: 0.9rem 2rem;
+  font-size: 0.95rem;
+  font-weight: 800;
+  background: #f4e4c1;
+  color: #000000;
+}
+.play-btn.playing {
+  background: #e02418;
+  border-color: #e02418;
+  color: #000000;
 }
 .eco-footer {
-  justify-content: center;
-  color: #71717a;
-  font-size: 0.85rem;
+  justify-content: flex-start;
+  padding: 0.85rem 1.25rem;
+  color: #f4e4c1;
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
 }
 .skip-pill {
-  background: #b91c1c;
-  border-color: #ef4444;
-  font-weight: 600;
+  background: #e02418;
+  border-left: 1px solid #f4e4c1;
+  color: #000000;
+  font-weight: 800;
 }
 .skip-pill:disabled {
-  opacity: 0.6;
+  background: #000000;
+  color: #e02418;
   cursor: wait;
 }
 .skip-feedback {
   margin-top: 1rem;
-  color: #fbbf24;
+  color: #e02418;
 }
 .drawer {
-  margin: 0.75rem auto 0;
-  width: 100%;
-  max-width: 720px;
-  background: #18181b;
-  border: 1px solid #27272a;
-  border-radius: 12px;
-  padding: 1rem;
+  margin: 0 1.25rem 1.25rem;
+  width: calc(100% - 2.5rem);
+  max-width: 920px;
+  background: #000000;
+  border: 2px solid #f4e4c1;
+  border-radius: 0;
+  padding: 1.25rem;
+}
+.drawer h3 {
+  margin: 0 0 1rem;
+  font-size: 0.9rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  border-bottom: 1px solid #f4e4c1;
+  padding-bottom: 0.5rem;
+}
+.menu-text {
+  font-size: 0.85rem;
+  line-height: 1.5;
+  margin: 0 0 1rem;
+}
+.menu-links .pill {
+  display: inline-block;
+  border: 1px solid #f4e4c1;
 }
 .slider-label {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
-  margin-bottom: 0.75rem;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+  font-size: 0.82rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.slider-label input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  background: #f4e4c1;
+  outline: none;
+  border-radius: 0;
+}
+.slider-label input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  background: #e02418;
+  border: 2px solid #f4e4c1;
+  border-radius: 0;
+  cursor: pointer;
+}
+.slider-label input[type="range"]::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  background: #e02418;
+  border: 2px solid #f4e4c1;
+  border-radius: 0;
+  cursor: pointer;
 }
 .tag-cloud {
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
-  margin-bottom: 0.75rem;
+  margin-bottom: 1rem;
+}
+.cloud-tag {
+  border: 1px solid #f4e4c1;
+  padding: 0.4rem 0.65rem;
+  font-size: 0.75rem;
 }
 .cloud-tag.selected {
-  background: #f4f4f5;
-  color: #0d0d0f;
-  border-color: #f4f4f5;
+  background: #e02418;
+  color: #000000;
+  border-color: #e02418;
 }
 .projection {
-  font-size: 0.88rem;
-  color: #d4d4d8;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: #f4e4c1;
+  border-left: 4px solid #e02418;
+  padding-left: 0.75rem;
+}
+.stage-projection {
+  margin: -0.75rem 0 1.5rem;
 }
 .feedback {
-  font-size: 0.85rem;
-  color: #93c5fd;
-  margin-top: 0.35rem;
+  font-size: 0.8rem;
+  color: #e02418;
+  margin-top: 0.5rem;
 }
 .history-list {
   list-style: none;
@@ -592,7 +717,7 @@ onBeforeUnmount(() => {
   margin: 0.5rem 0 0;
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
-  font-size: 0.9rem;
+  gap: 0.5rem;
+  font-size: 0.85rem;
 }
 </style>

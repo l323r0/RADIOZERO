@@ -1125,6 +1125,7 @@ def test_master_skip_delegates_track_selection_to_liquidsoap():
     import asyncio
     import os
     import sys
+    from types import SimpleNamespace
     from unittest.mock import AsyncMock, patch
 
     backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -1135,13 +1136,17 @@ def test_master_skip_delegates_track_selection_to_liquidsoap():
     from app.api.v1 import master
 
     async def verify():
-        with patch.object(master, "_trigger_liquidsoap_skip", new=AsyncMock(return_value=True)):
-            response = await master.on_master_skip(x_api_token=None)
+        result = SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
+        session = SimpleNamespace(execute=AsyncMock(return_value=result))
+        skip = AsyncMock(return_value=True)
+        with patch.object(master, "request_liquidsoap_skip", new=skip):
+            response = await master.on_master_skip(x_api_token=None, session=session)
         assert response == {"status": "skip_requested"}
+        skip.assert_awaited_once_with(None)
 
-        with patch.object(master, "_trigger_liquidsoap_skip", new=AsyncMock(return_value=False)):
+        with patch.object(master, "request_liquidsoap_skip", new=AsyncMock(return_value=False)):
             try:
-                await master.on_master_skip(x_api_token=None)
+                await master.on_master_skip(x_api_token=None, session=session)
             except HTTPException as error:
                 assert error.status_code == 503
             else:

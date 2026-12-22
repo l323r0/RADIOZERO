@@ -7,6 +7,8 @@
 # 3. Diffusion Icecast native en codec Opus
 # ==============================================================================
 
+%include "/etc/liquidsoap/adaptive_crossfade.liq"
+
 # Paramètres généraux
 settings.init.allow_root.set(true)
 log.level.set(3)
@@ -17,6 +19,17 @@ settings.server.telnet.port.set(int_of_string(environment.get(default="1234", "L
 # Variables d'environnement
 backend_url = environment.get(default="http://backend:8080", "BACKEND_URL")
 api_token = environment.get(default="", "LIQUIDSOAP_API_TOKEN")
+adaptive_crossfade_setting = environment.get(default="false", "ADAPTIVE_CROSSFADE")
+if adaptive_crossfade_setting != "true" and adaptive_crossfade_setting != "false" then
+  error.raise(error.register("radio_config"), "ADAPTIVE_CROSSFADE doit valoir true ou false.")
+end
+adaptive_crossfade_enabled = adaptive_crossfade_setting == "true"
+frequency_transitions_setting = environment.get(default="false", "FREQUENCY_TRANSITIONS")
+if frequency_transitions_setting != "true" and frequency_transitions_setting != "false" then
+  error.raise(error.register("radio_config"), "FREQUENCY_TRANSITIONS doit valoir true ou false.")
+end
+transition_mode = if frequency_transitions_setting == "true" then "random" else "volume" end
+crossfade_gate = radio_crossfade_gate()
 
 icecast_host = environment.get(default="icecast", "ICECAST_HOST")
 icecast_port = int_of_string(environment.get(default="8000", "ICECAST_PORT"))
@@ -35,33 +48,55 @@ emergency = single("/media/jingles/emergency.mp3")
 # ------------------------------------------------------------------------------
 # Récupération asynchrone du prochain morceau calculé par l'algorithme FastAPI
 def get_next_track() =
-  log("DEBUG: Appel FastAPI #{backend_url}/api/v1/liquidsoap/next (token=#{string.length(api_token)} chars)")
-  try
-    response = http.get(
-      backend_url ^ "/api/v1/liquidsoap/next",
-      headers=[("X-API-Token", api_token)],
-      timeout=10.0
-    )
-    status = response.status_code
-    body = string.trim(response)
-    log("DEBUG: HTTP #{status} - body='#{body}'")
-    if status != 200 or body == "" or body == "null" then
-      log("Alerte: Réponse invalide (HTTP #{status}). Piste de secours.")
+  if adaptive_crossfade_enabled and not crossfade_gate.may_request() then
+    null()
+  else
+    log("DEBUG: Appel FastAPI #{backend_url}/api/v1/liquidsoap/next (token=#{string.length(api_token)} chars)")
+    try
+      response = http.get(
+        backend_url ^ "/api/v1/liquidsoap/next",
+        headers=[("X-API-Token", api_token)],
+        timeout=10.0
+      )
+      status = response.status_code
+      body = string.trim(response)
+      log("DEBUG: HTTP #{status} - body='#{body}'")
+      if status != 200 or body == "" or body == "null" then
+        log("Alerte: Réponse invalide (HTTP #{status}). Piste de secours.")
+        request.create("/media/jingles/emergency.mp3")
+      else
+        log("Succès: Piste suivante programmée: #{body}")
+        request.create(body)
+      end
+    catch err do
+      log("Erreur HTTP FastAPI: #{err}")
       request.create("/media/jingles/emergency.mp3")
-    else
-      log("Succès: Piste suivante programmée: #{body}")
-      request.create(body)
     end
-  catch err do
-    log("Erreur HTTP FastAPI: #{err}")
-    request.create("/media/jingles/emergency.mp3")
   end
 end
 
 # Source dynamique : prépare et charge la piste ~30s avant la fin (T-30)
-automation_source = request.dynamic(id="automation", get_next_track)
-manual_fx_source = request.queue(id="manual_fx")
-transition_fx_source = request.queue(id="transition_fx")
+automation_source =
+  if adaptive_crossfade_enabled then
+    request.dynamic(id="automation", prefetch=1, retry_delay=0.25, get_next_track)
+  else
+    request.dynamic(id="automation", get_next_track)
+  end
+transition_fx_source = request.queue(id="transition_fx", interactive=false)
+
+def skip_with_optional_fx(fx_path) =
+  try
+    if fx_path != "" then transition_fx_source.push(request.create(fx_path)) end
+    automation_source.set_queue([])
+    automation_source.skip()
+    "Done."
+  catch err do
+    transition_fx_source.set_queue([])
+    log("Erreur skip Liquidsoap: #{err}")
+    "Error: #{err}"
+  end
+end
+server.register(namespace="radio", description="Skip avec FX optionnel", "skip", skip_with_optional_fx)
 
 def post_track_started(path, started_at) =
   try
@@ -102,14 +137,21 @@ def notify_track_started(m) =
         else
           second_status
         end
-      if final_status == 0 or final_status >= 400 then
+      if final_status < 200 or final_status >= 300 then
         log("Échec définitif notify_track_started après 3 tentatives.")
+      elsif adaptive_crossfade_enabled then
+        crossfade_gate.started(m)
       end
     end)
   end
 end
 
-automation_source.on_track(notify_track_started)
+if adaptive_crossfade_enabled then
+  automation_source.on_track(crossfade_gate.prepared)
+  automation_source.on_wake_up(crossfade_gate.wake_up)
+else
+  automation_source.on_track(notify_track_started)
+end
 
 # ------------------------------------------------------------------------------
 # 2. ENTRÉE HARBOR (LIVE DJ / DIRECT)
@@ -127,19 +169,38 @@ live_harbor = input.harbor(
 # ------------------------------------------------------------------------------
 # 3. ROUTAGE DU SIGNAL (FALLBACK PRIORITAIRE LIQUIDSOAP 2.2+)
 # ------------------------------------------------------------------------------
-# Les FX sont joués entre les pistes, sans interrompre une piste en cours.
-automation_radio = fallback(
-  track_sensitive=true,
-  [manual_fx_source, transition_fx_source, automation_source, emergency]
-)
+# Les FX de skip sont joués comme clips autonomes.
+automation_radio =
+  if adaptive_crossfade_enabled then
+    def mark_fx(_) = [("radio_zero_kind", "fx")] end
+    def mark_music(m) =
+      kind = if m["filename"] == "/media/jingles/emergency.mp3" then "emergency" else "music" end
+      [("radio_zero_kind", kind)]
+    end
+    marked_transition_fx = metadata.map(mark_fx, transition_fx_source)
+    marked_music = metadata.map(mark_music, automation_source)
+    marked_emergency = metadata.map(fun (_) -> [("radio_zero_kind", "emergency")], emergency)
+    sources = fallback(
+      track_sensitive=true,
+      [marked_transition_fx, marked_music, marked_emergency]
+    )
+    radio_adaptive_crossfade(transition_mode=transition_mode, sources)
+  else
+    fallback(
+      track_sensitive=true,
+      [transition_fx_source, automation_source, emergency]
+    )
+  end
 
 # Fallback prioritaire :
 # 1. live_harbor (si connecté)
-# 2. automation_radio (FX en file puis request.dynamic)
+# 2. automation_radio (FX de skip en file puis request.dynamic)
 radio = fallback(
   track_sensitive=false,
   [live_harbor, automation_radio]
 )
+
+radio = if adaptive_crossfade_enabled then radio_observe_audible(radio, notify_track_started) else radio end
 
 # Sécurisation du flux global
 radio = mksafe(radio)

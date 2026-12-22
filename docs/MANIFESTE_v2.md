@@ -80,7 +80,7 @@ _« La radio influencée par celles et ceux qui l'écoutent. »_
 ### C. Maître (Back-office & Console Live)
 
 - Ingestion manuelle exclusive, validation DA.
-- **Skip asynchrone** (`T-0` immédiat + batterie FX) et déclenchement manuel de jingles/FX.
+- **Skip** (`T-0` avec tentative de FX disponible) et déclenchement manuel de jingles (déclenchement manuel des FX désactivé en bêta).
 
 ---
 
@@ -114,22 +114,24 @@ _« La radio influencée par celles et ceux qui l'écoutent. »_
 
 ### Modes d'Affichage
 
-- **MODE FULL** : interface complète (barre haute sobre, bandeau `Créneau dédié` si actif, zone centrale élastique `clamp()` anti-débordement, 3 tags max, crédit `"Proposé par (Nom) · Choisi pour : (Raison)"`, drawers `HISTORIQUE` et `INFLUENCER`).
-  - **Drawer `INFLUENCER`** : potard énergie + nuage de tags cliquable + **Projection vivante** (_« Trajectoire estimée : tag1, tag2, tag3… — votez pour la dévier · X votes »_) + **Feedback d'impact** (notification de prise en compte du vote) + compte à rebours du prochain tirage (`T-30s`).
-- **MODE ECO** : mode minimal sans drawers ni effets lourds (switch `ÉCO` en haut à droite).
+- **Esthétique (Style Suisse / International Typographic Style)** : palette stricte à 3 couleurs optimisée 2700 K (`#000000` fond noir, `#F4E4C1` blanc chaud, `#E02418` rouge signal), fontes systèmes sans chargement réseau, angles droits sans arrondi et zéro emoji (`SKIP`, `LECTURE`, `PAUSE / EN DIRECT`).
+- **MODE FULL** : interface complète alignée à gauche sur grille orthogonale (barre haute avec `ECO`, `SKIP` sans message parasite d'attente, `MENU` ; bandeau `Créneau dédié` si actif ; zone centrale `clamp()` ; 3 tags max ; crédit `"PROPOSE PAR (Nom)"` sans mention `"Choisi pour"` ; trajectoire estimée affichée sur la scène principale **uniquement si au moins un vote est en cours** ; drawers `HISTORIQUE` et `INFLUENCER`).
+  - **Drawer `INFLUENCER`** : potard énergie + nuage de tags cliquable + **Projection vivante** (_« Trajectoire estimée : tag1, tag2, tag3… — votez pour la dévier · X vote(s) considéré(s) »_) + **Feedback d'impact** (notification de prise en compte du vote) + compte à rebours du prochain tirage (`T-30s`).
+- **MODE ECO** : mode minimal sans drawers ni effets lourds (switch `ECO` en haut à droite).
 
 ```text
 MODE FULL                                       MODE ECO
 +-----------------------------------------+     +-----------------------------------------+
-| (0RADI0)              (ÉCO) (MENU / ?)  |     | (0RADI0)                         (ÉCO)  |
-|                                         |     |                                         |
-|            TITRE DU MORCEAU             |     |            TITRE DU MORCEAU             |
-|        Nom de l'artiste [clamp()]       |     |        Nom de l'artiste [clamp()]       |
-|         (tag 1) (tag 2) (tag 3)         |     |         (tag 1) (tag 2) (tag 3)         |
-|     Proposé par (Nom) · (Raison)        |     |     Proposé par (Nom) · (Raison)        |
-|              ( ▶ LECTURE )              |     |              ( ▶ LECTURE )              |
-|                                         |     |                                         |
-| (HISTORIQUE)       (INFLUENCER · 0:42)  |     | « La radio influencée par son public »|
+| RADIO-ZERO           [ECO] [SKIP] [MENU]|     | RADIO-ZERO                [FULL] [SKIP] |
+|-----------------------------------------|     |-----------------------------------------|
+| TITRE DU MORCEAU                        |     | TITRE DU MORCEAU                        |
+| Nom de l'artiste                        |     | Nom de l'artiste                        |
+| [TAG 1] [TAG 2] [TAG 3]                 |     | [TAG 1] [TAG 2] [TAG 3]                 |
+| PROPOSE PAR (NOM)                       |     | PROPOSE PAR (NOM)                       |
+| | Trajectoire estimée... (si vote > 0)  |     |                                         |
+| [ LECTURE ]                             |     | [ LECTURE ]                             |
+|-----------------------------------------|     |-----------------------------------------|
+| HISTORIQUE       | INFLUENCER · 0:30    |     | RADIO INFLUENCEE PAR SON PUBLIC         |
 +-----------------------------------------+     +-----------------------------------------+
 ```
 

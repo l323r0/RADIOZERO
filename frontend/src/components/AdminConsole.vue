@@ -12,17 +12,15 @@
     </div>
 
     <div v-if="status" class="status-box">
-      <span>Matrice M : {{ status.matrix_size }}×{{ status.matrix_size }}</span>
-      <span>Piste active ID : {{ status.current_track_id ?? '—' }}</span>
+      <span>Matrice M : {{ status.matrix_size }}x{{ status.matrix_size }}</span>
+      <span>Piste active ID : {{ status.current_track_id ?? '-' }}</span>
     </div>
 
     <div class="row">
-      <button class="skip-btn" @click="triggerSkip">⏭ Skip immédiat</button>
+      <button class="skip-btn" @click="triggerSkip">SKIP IMMEDIAT</button>
     </div>
 
     <div class="row">
-      <input v-model.number="fxId" type="number" min="1" placeholder="FX ID" />
-      <button @click="triggerFx">Déclencher FX</button>
       <input v-model.number="jingleId" type="number" min="1" placeholder="Jingle ID" />
       <button @click="triggerJingle">Déclencher Jingle</button>
     </div>
@@ -37,7 +35,6 @@ import { ref } from 'vue'
 const token = ref(localStorage.getItem('radio_master_token') || '')
 const status = ref(null)
 const message = ref('')
-const fxId = ref(3)
 const jingleId = ref(1)
 
 const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:8080/api/v1'
@@ -68,22 +65,9 @@ async function triggerSkip() {
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     const data = await res.json()
     if (data.status !== 'skip_requested') throw new Error('Réponse de skip inattendue')
-    message.value = 'Skip demandé à Liquidsoap; le prochain titre sera affiché à son démarrage.'
     await loadStatus()
   } catch (err) {
     message.value = `Erreur skip : ${err.message}`
-  }
-}
-
-async function triggerFx() {
-  message.value = ''
-  try {
-    const res = await fetch(`${apiBase}/master/fx/${fxId.value}`, { method: 'POST', headers: headers() })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const data = await res.json()
-    message.value = `FX mis en file pour la prochaine transition : ${data.name}`
-  } catch (err) {
-    message.value = `Erreur FX : ${err.message}`
   }
 }
 
@@ -102,14 +86,27 @@ async function triggerJingle() {
 
 <style scoped>
 .admin-console {
-  max-width: 560px;
-  margin: 1rem auto;
-  padding: 1rem;
-  border: 1px solid #333;
-  border-radius: 8px;
-  background: #141414;
-  color: #f0f0f0;
-  font-family: system-ui, sans-serif;
+  max-width: 640px;
+  margin: 2rem auto;
+  padding: 1.25rem;
+  border: 2px solid #f4e4c1;
+  border-radius: 0;
+  background: #000000;
+  color: #f4e4c1;
+  font-family:
+    ui-monospace,
+    "Cascadia Mono",
+    "DejaVu Sans Mono",
+    monospace;
+  font-variant-numeric: tabular-nums;
+}
+.admin-console h2 {
+  margin: 0 0 1rem;
+  font-size: 1rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  border-bottom: 2px solid #f4e4c1;
+  padding-bottom: 0.5rem;
 }
 .row {
   display: flex;
@@ -118,31 +115,38 @@ async function triggerJingle() {
   flex-wrap: wrap;
 }
 input, button {
-  padding: 0.45rem 0.75rem;
-  border-radius: 4px;
-  border: 1px solid #444;
-  background: #1f1f1f;
-  color: #fff;
+  padding: 0.55rem 0.85rem;
+  border-radius: 0;
+  border: 1px solid #f4e4c1;
+  background: #000000;
+  color: #f4e4c1;
+  font-family: inherit;
+  font-size: 0.82rem;
 }
 button {
   cursor: pointer;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
 }
 .skip-btn {
-  background: #b91c1c;
-  border-color: #ef4444;
-  font-weight: 600;
+  background: #e02418;
+  border-color: #e02418;
+  color: #000000;
+  font-weight: 800;
 }
 .status-box {
   display: flex;
   gap: 1.5rem;
-  padding: 0.5rem 0.75rem;
-  background: #1b1b1b;
-  border-radius: 4px;
-  font-size: 0.9rem;
+  padding: 0.65rem 0.85rem;
+  background: #000000;
+  border: 1px solid #f4e4c1;
+  border-radius: 0;
+  font-size: 0.85rem;
 }
 .msg {
-  font-size: 0.9rem;
-  color: #93c5fd;
+  font-size: 0.85rem;
+  color: #e02418;
   margin-top: 0.5rem;
 }
 </style>

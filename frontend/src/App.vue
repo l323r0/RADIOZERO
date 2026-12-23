@@ -109,7 +109,15 @@
       </section>
 
       <section v-if="!isEco && activeDrawer === 'influence'" class="drawer">
-        <h3>Influencer la suite</h3>
+        <div class="drawer-header">
+          <h3>Influencer la suite</h3>
+          <div v-if="voteRemainingSec > 0" class="vote-meta">
+            <span class="vote-ttl">{{ voteTtlLabel }}</span>
+            <button type="button" class="clear-vote-btn" @click="clearMyVote">
+              EFFACER
+            </button>
+          </div>
+        </div>
 
         <div class="energy-control">
           <span class="energy-label">Énergie</span>
@@ -209,6 +217,7 @@ const selectedTags = ref([]);
 const showAllTags = ref(false);
 const totalVotes = ref(0);
 const voteFeedback = ref("");
+const voteRemainingSec = ref(0);
 
 const canonicalTags = [
   "afro",
@@ -301,6 +310,12 @@ const audioStatusLabel = computed(() => {
   return isPlaying.value ? "PAUSE / EN DIRECT" : "LECTURE";
 });
 
+const voteTtlLabel = computed(() => {
+  if (voteRemainingSec.value <= 0) return "";
+  const mins = Math.ceil(voteRemainingSec.value / 60);
+  return `ACTIF · ${mins} MIN`;
+});
+
 const isSkipping = ref(false);
 const skipFeedback = ref("");
 
@@ -327,7 +342,7 @@ let ws = null;
 let wsReconnectTimer = null;
 let nowPlayingPollTimer = null;
 let voteDebounce = null;
-let voteExpireTimer = null;
+let voteTtlTimer = null;
 let isUnmounting = false;
 
 function freshStreamUrl() {
@@ -437,14 +452,42 @@ function scheduleVote() {
   voteDebounce = setTimeout(sendVote, 300);
 }
 
-function scheduleVoteExpiration(ttlMs = 600000) {
-  clearTimeout(voteExpireTimer);
-  if (ttlMs <= 0) return;
-  voteExpireTimer = setTimeout(() => {
-    voteEnergy.value = 3;
-    selectedTags.value = [];
-    voteFeedback.value = "";
-  }, ttlMs);
+function scheduleVoteExpiration(ttlSec = 600) {
+  clearInterval(voteTtlTimer);
+  voteRemainingSec.value = Math.max(0, Math.round(ttlSec));
+  if (voteRemainingSec.value <= 0) return;
+  voteTtlTimer = setInterval(() => {
+    if (voteRemainingSec.value > 1) {
+      voteRemainingSec.value -= 1;
+    } else {
+      clearInterval(voteTtlTimer);
+      voteRemainingSec.value = 0;
+      voteEnergy.value = 3;
+      selectedTags.value = [];
+      voteFeedback.value = "";
+    }
+  }, 1000);
+}
+
+async function clearMyVote() {
+  clearTimeout(voteDebounce);
+  clearInterval(voteTtlTimer);
+  voteRemainingSec.value = 0;
+  voteEnergy.value = 3;
+  selectedTags.value = [];
+  voteFeedback.value = "";
+  try {
+    const res = await fetch(`${apiBase}/votes/me`, {
+      method: "DELETE",
+      credentials: "include",
+    });
+    if (res.ok) {
+      const data = await res.json();
+      totalVotes.value = data.total_votes ?? 0;
+    }
+  } catch {
+    // silence
+  }
 }
 
 async function fetchMyVote() {
@@ -455,8 +498,10 @@ async function fetchMyVote() {
     if (data.ttl_sec > 0) {
       voteEnergy.value = data.energie === 2 || data.energie === 4 ? data.energie : 3;
       selectedTags.value = Array.isArray(data.tags) ? data.tags : [];
-      scheduleVoteExpiration(data.ttl_sec * 1000);
+      scheduleVoteExpiration(data.ttl_sec);
     } else {
+      clearInterval(voteTtlTimer);
+      voteRemainingSec.value = 0;
       voteEnergy.value = 3;
       selectedTags.value = [];
     }
@@ -491,9 +536,10 @@ async function sendVote() {
     totalVotes.value = data.total_votes ?? 0;
     voteFeedback.value = "";
     if (sentEnergy !== 3 || selectedTags.value.length > 0) {
-      scheduleVoteExpiration(600000);
+      scheduleVoteExpiration(600);
     } else {
-      clearTimeout(voteExpireTimer);
+      clearInterval(voteTtlTimer);
+      voteRemainingSec.value = 0;
     }
   } catch (err) {
     if (!(err instanceof Error && err.message.startsWith("HTTP ")) && sentEnergy !== 3) {
@@ -666,7 +712,7 @@ onBeforeUnmount(() => {
   clearInterval(nowPlayingPollTimer);
   clearTimeout(wsReconnectTimer);
   clearTimeout(voteDebounce);
-  clearTimeout(voteExpireTimer);
+  clearInterval(voteTtlTimer);
   wantsAudioPlayback = false;
   clearStreamReconnect();
   audioEl.value?.pause();
@@ -880,6 +926,50 @@ onBeforeUnmount(() => {
   text-transform: uppercase;
   border-bottom: 1px solid #f4e4c1;
   padding-bottom: 0.6rem;
+}
+.drawer-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  border-bottom: 1px solid #f4e4c1;
+  padding-bottom: 0.6rem;
+  margin-bottom: 1.15rem;
+}
+.drawer-header h3 {
+  margin: 0;
+  border-bottom: none;
+  padding-bottom: 0;
+}
+.vote-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+.vote-ttl {
+  font-size: clamp(0.82rem, 1.8vw, 0.94rem);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #e02418;
+}
+.clear-vote-btn {
+  border: 1px solid #f4e4c1;
+  border-radius: 0;
+  background: #000000;
+  color: #f4e4c1;
+  padding: 0.35rem 0.65rem;
+  font-family: inherit;
+  font-size: clamp(0.78rem, 1.7vw, 0.88rem);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+.clear-vote-btn:hover,
+.clear-vote-btn:active {
+  background: #e02418;
+  border-color: #e02418;
+  color: #000000;
 }
 .menu-text {
   font-size: clamp(1.02rem, 2.2vw, 1.16rem);

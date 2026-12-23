@@ -1290,6 +1290,12 @@ def test_live_metadata_and_vote_ws_broadcast():
         me = await votes.get_my_active_vote(req, redis)
         assert me == {"energie": 4, "tags": ["house", "techno"], "ttl_sec": 600}
 
+        with patch.object(votes.manager, "broadcast", side_effect=fake_broadcast):
+            cleared = await votes.clear_my_active_vote(req, redis)
+            assert cleared.total_votes == 1
+        me_after = await votes.get_my_active_vote(req, redis)
+        assert me_after == {"energie": None, "tags": [], "ttl_sec": 0}
+
         # Relative energy: -1 (2) on track energie=5 resolves to 4, +1 (4) on energie=5 stays capped at 5
         rel_redis = FakeRedis()
         rel_redis.store["current_track_energie"] = "5"

@@ -56,6 +56,42 @@ def _extract_client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+async def _aggregate_and_broadcast_votes(
+    redis: aioredis.Redis,
+    track_id: int,
+    base_energy: Optional[int],
+) -> VoteSummary:
+    valid_votes, audience_tags, deltas, total = await read_active_votes_from_redis(
+        redis, base_energy=base_energy
+    )
+    avg_energy = round(sum(valid_votes) / len(valid_votes), 2) if valid_votes else None
+    avg_delta = round(sum(deltas) / len(deltas), 2) if deltas else None
+    dissensus = calc_dissensus(valid_votes)
+
+    await redis.set(f"track_dissensus:{track_id}", str(dissensus), ex=3600)
+
+    arc_tags: List[str] = []
+    raw_projected = await redis.get("next_projection_tags")
+    if raw_projected:
+        arc_tags = [t.strip().lower() for t in str(raw_projected).split(",") if t.strip()][:3]
+
+    await manager.broadcast({
+        "event": "votes_updated",
+        "track_id": track_id,
+        "votes_consideres": total,
+        "audience_tags": audience_tags,
+        "audience_energy_delta": avg_delta,
+        "arc_tags": arc_tags,
+        "projection_tags": audience_tags or arc_tags,
+    })
+
+    return VoteSummary(
+        track_id=track_id,
+        target_energy=avg_energy,
+        total_votes=total,
+    )
+
+
 @router.post("", response_model=VoteSummary)
 async def submit_vote(
     vote_data: VoteInput,
@@ -145,35 +181,7 @@ async def submit_vote(
         await redis.expire(ACTIVE_VOTERS_KEY, VOTE_TTL_SEC * 2)
 
     # 4. Agrégation temps réel des votes actifs (10 min)
-    valid_votes, audience_tags, deltas, total = await read_active_votes_from_redis(
-        redis, base_energy=base_energy
-    )
-    avg_energy = round(sum(valid_votes) / len(valid_votes), 2) if valid_votes else None
-    avg_delta = round(sum(deltas) / len(deltas), 2) if deltas else None
-    dissensus = calc_dissensus(valid_votes)
-
-    await redis.set(f"track_dissensus:{track_id}", str(dissensus), ex=3600)
-
-    arc_tags: List[str] = []
-    raw_projected = await redis.get("next_projection_tags")
-    if raw_projected:
-        arc_tags = [t.strip().lower() for t in str(raw_projected).split(",") if t.strip()][:3]
-
-    await manager.broadcast({
-        "event": "votes_updated",
-        "track_id": track_id,
-        "votes_consideres": total,
-        "audience_tags": audience_tags,
-        "audience_energy_delta": avg_delta,
-        "arc_tags": arc_tags,
-        "projection_tags": audience_tags or arc_tags,
-    })
-
-    return VoteSummary(
-        track_id=track_id,
-        target_energy=avg_energy,
-        total_votes=total,
-    )
+    return await _aggregate_and_broadcast_votes(redis, track_id, base_energy)
 
 
 @router.get("/me")
@@ -197,3 +205,25 @@ async def get_my_active_vote(
         "tags": [t.strip().lower() for t in str(tags_raw or "").split(",") if t.strip()],
         "ttl_sec": ttl_sec,
     }
+
+
+@router.delete("/me", response_model=VoteSummary)
+async def clear_my_active_vote(
+    request: Request,
+    redis: aioredis.Redis = Depends(get_redis),
+):
+    """Efface immédiatement le vote (énergie et tags) de la session courante."""
+    session_id = request.cookies.get(SESSION_COOKIE)
+    current_track_id = await redis.get("current_track_id")
+    track_id = int(current_track_id) if current_track_id else 0
+
+    if session_id:
+        for key in (f"active_vote_choice:{session_id}", f"active_vote_tags:{session_id}"):
+            if hasattr(redis, "delete"):
+                await redis.delete(key)
+            else:
+                await redis.set(key, "", ex=1)
+        if hasattr(redis, "srem"):
+            await redis.srem(ACTIVE_VOTERS_KEY, session_id)
+
+    return await _aggregate_and_broadcast_votes(redis, track_id, None)

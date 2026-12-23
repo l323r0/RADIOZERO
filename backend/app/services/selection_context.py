@@ -52,13 +52,13 @@ VOTE_TTL_SEC = 600
 ACTIVE_VOTERS_KEY = "active_voters"
 
 
-async def read_active_votes_from_redis(
+async def read_active_vote_breakdown(
     redis,
     base_energy: Optional[int] = None,
-) -> Tuple[List[int], List[str], List[int], int]:
+) -> Tuple[List[int], List[dict], List[int], int]:
     """
-    Lit les votes actifs (TTL 10 min) depuis Redis.
-    Retourne (energies_absolues, top_tags, deltas_bruts, voter_count).
+    Lit les votes actifs (TTL 10 min) depuis Redis avec les comptes par tag.
+    Retourne (energies_absolues, [{"tag": str, "count": int}], deltas_bruts, voter_count).
     """
     voter_ids = await redis.smembers(ACTIVE_VOTERS_KEY)
     if not voter_ids:
@@ -111,8 +111,23 @@ async def read_active_votes_from_redis(
         except Exception:
             pass
 
-    top_tags = sorted(tag_counts, key=lambda tag: (-tag_counts[tag], tag))[:3]
-    return energies, top_tags, deltas, voter_count
+    sorted_tags = sorted(tag_counts, key=lambda tag: (-tag_counts[tag], tag))[:3]
+    tag_items = [{"tag": tag, "count": tag_counts[tag]} for tag in sorted_tags]
+    return energies, tag_items, deltas, voter_count
+
+
+async def read_active_votes_from_redis(
+    redis,
+    base_energy: Optional[int] = None,
+) -> Tuple[List[int], List[str], List[int], int]:
+    """
+    Lit les votes actifs (TTL 10 min) depuis Redis.
+    Retourne (energies_absolues, top_tags, deltas_bruts, voter_count).
+    """
+    energies, tag_items, deltas, voter_count = await read_active_vote_breakdown(
+        redis, base_energy=base_energy
+    )
+    return energies, [item["tag"] for item in tag_items], deltas, voter_count
 
 
 async def read_track_votes_from_redis(

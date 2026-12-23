@@ -20,7 +20,7 @@ from app.schemas.vote import VoteInput, VoteSummary
 from app.services.selection_context import (
     ACTIVE_VOTERS_KEY,
     VOTE_TTL_SEC,
-    read_active_votes_from_redis,
+    read_active_vote_breakdown,
 )
 
 router = APIRouter(prefix="/votes", tags=["Votes"])
@@ -61,11 +61,14 @@ async def _aggregate_and_broadcast_votes(
     track_id: int,
     base_energy: Optional[int],
 ) -> VoteSummary:
-    valid_votes, audience_tags, deltas, total = await read_active_votes_from_redis(
+    valid_votes, audience_tag_counts, deltas, total = await read_active_vote_breakdown(
         redis, base_energy=base_energy
     )
+    audience_tags = [item["tag"] for item in audience_tag_counts]
     avg_energy = round(sum(valid_votes) / len(valid_votes), 2) if valid_votes else None
     avg_delta = round(sum(deltas) / len(deltas), 2) if deltas else None
+    energy_up_count = sum(1 for d in deltas if d > 0)
+    energy_down_count = sum(1 for d in deltas if d < 0)
     dissensus = calc_dissensus(valid_votes)
 
     await redis.set(f"track_dissensus:{track_id}", str(dissensus), ex=3600)
@@ -80,7 +83,10 @@ async def _aggregate_and_broadcast_votes(
         "track_id": track_id,
         "votes_consideres": total,
         "audience_tags": audience_tags,
+        "audience_tag_counts": audience_tag_counts,
         "audience_energy_delta": avg_delta,
+        "energy_up_count": energy_up_count,
+        "energy_down_count": energy_down_count,
         "arc_tags": arc_tags,
         "projection_tags": audience_tags or arc_tags,
     })

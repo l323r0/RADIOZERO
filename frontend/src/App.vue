@@ -251,7 +251,9 @@ const contributorLabel = computed(() => {
 const projectionTags = ref([]);
 const arcTags = ref([]);
 const audienceTags = ref([]);
-const audienceEnergyDelta = ref(null);
+const audienceTagCounts = ref([]);
+const energyUpCount = ref(0);
+const energyDownCount = ref(0);
 
 const displayedInfluenceTags = computed(() => {
   if (showAllTags.value) return canonicalTags;
@@ -280,17 +282,23 @@ const arcTrajectoryLine = computed(() => {
 });
 
 const publicVoteLine = computed(() => {
-  const count = totalVotes.value;
-  if (!count) return "";
-  const voteLabel = count > 1 ? `${count} VOTES` : `${count} VOTE`;
-  const parts = [...audienceTags.value];
-  if (typeof audienceEnergyDelta.value === "number" && audienceEnergyDelta.value !== 0) {
-    const sign = audienceEnergyDelta.value > 0 ? "+" : "";
-    parts.push(`${sign}${audienceEnergyDelta.value}`);
+  const parts = [];
+  if (audienceTagCounts.value.length) {
+    for (const item of audienceTagCounts.value) {
+      parts.push(item.count > 1 ? `${item.tag} x${item.count}` : item.tag);
+    }
+  } else {
+    for (const tag of audienceTags.value) {
+      parts.push(tag);
+    }
   }
-  return parts.length
-    ? `PUBLIC (${voteLabel}) : ${parts.join(" · ")}`
-    : `PUBLIC (${voteLabel})`;
+  if (energyUpCount.value > 0) {
+    parts.push(energyUpCount.value > 1 ? `+1 x${energyUpCount.value}` : "+1");
+  }
+  if (energyDownCount.value > 0) {
+    parts.push(energyDownCount.value > 1 ? `-1 x${energyDownCount.value}` : "-1");
+  }
+  return parts.length ? `VOTE : ${parts.join(" · ")}` : "";
 });
 
 const audioStatusLabel = computed(() => {
@@ -564,8 +572,12 @@ function applyPayload(data) {
   if (Array.isArray(data.projection_tags)) projectionTags.value = data.projection_tags;
   if (Array.isArray(data.arc_tags)) arcTags.value = data.arc_tags;
   if (Array.isArray(data.audience_tags)) audienceTags.value = data.audience_tags;
-  if (data.audience_energy_delta !== undefined)
-    audienceEnergyDelta.value = data.audience_energy_delta;
+  if (Array.isArray(data.audience_tag_counts))
+    audienceTagCounts.value = data.audience_tag_counts;
+  if (typeof data.energy_up_count === "number")
+    energyUpCount.value = data.energy_up_count;
+  if (typeof data.energy_down_count === "number")
+    energyDownCount.value = data.energy_down_count;
   if (typeof data.votes_consideres === "number")
     totalVotes.value = data.votes_consideres;
   if (data.creneau_actif?.actif) {

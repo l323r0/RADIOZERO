@@ -13,7 +13,7 @@ from app.models.track import PlayHistory, Track
 from app.services.selection_context import (
     calc_alpha,
     get_active_creneau,
-    read_active_votes_from_redis,
+    read_active_vote_breakdown,
     read_track_votes_from_redis,
 )
 
@@ -37,6 +37,11 @@ class CreneauActifInfo(BaseModel):
     focus_tags: List[str] = []
 
 
+class TagVoteCount(BaseModel):
+    tag: str
+    count: int
+
+
 class NowPlayingResponse(BaseModel):
     """État de diffusion : piste en cours et historique des 3 pistes précédentes."""
     current: Optional[NowPlayingTrack] = None
@@ -45,7 +50,10 @@ class NowPlayingResponse(BaseModel):
     projection_tags: List[str] = []
     arc_tags: List[str] = []
     audience_tags: List[str] = []
+    audience_tag_counts: List[TagVoteCount] = []
     audience_energy_delta: Optional[float] = None
+    energy_up_count: int = 0
+    energy_down_count: int = 0
     creneau_actif: Optional[CreneauActifInfo] = None
 
 
@@ -56,16 +64,22 @@ async def _load_live_metadata(
 ) -> dict:
     votes_consideres = 0
     audience_tags: List[str] = []
+    audience_tag_counts: List[dict] = []
     audience_energy_delta: Optional[float] = None
+    energy_up_count = 0
+    energy_down_count = 0
     arc_tags: List[str] = []
 
     if redis is not None:
         try:
-            _energies, audience_tags, deltas, votes_consideres = await read_active_votes_from_redis(
+            _energies, audience_tag_counts, deltas, votes_consideres = await read_active_vote_breakdown(
                 redis
             )
+            audience_tags = [item["tag"] for item in audience_tag_counts]
             if deltas:
                 audience_energy_delta = round(sum(deltas) / len(deltas), 2)
+                energy_up_count = sum(1 for d in deltas if d > 0)
+                energy_down_count = sum(1 for d in deltas if d < 0)
         except Exception:
             pass
 
@@ -74,6 +88,7 @@ async def _load_live_metadata(
                 _energies, audience_tags, votes_consideres = await read_track_votes_from_redis(
                     redis, track_id
                 )
+                audience_tag_counts = [{"tag": tag, "count": 1} for tag in audience_tags]
             except Exception:
                 pass
 
@@ -111,7 +126,10 @@ async def _load_live_metadata(
         "projection_tags": audience_tags or arc_tags,
         "arc_tags": arc_tags,
         "audience_tags": audience_tags,
+        "audience_tag_counts": audience_tag_counts,
         "audience_energy_delta": audience_energy_delta,
+        "energy_up_count": energy_up_count,
+        "energy_down_count": energy_down_count,
         "creneau_actif": creneau_actif,
     }
 

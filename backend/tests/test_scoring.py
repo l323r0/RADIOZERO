@@ -1270,7 +1270,14 @@ def test_live_metadata_and_vote_ws_broadcast():
             "track_id": 42,
             "votes_consideres": 2,
             "audience_tags": ["house", "jazz", "techno"],
+            "audience_tag_counts": [
+                {"tag": "house", "count": 1},
+                {"tag": "jazz", "count": 1},
+                {"tag": "techno", "count": 1},
+            ],
             "audience_energy_delta": 1.0,
+            "energy_up_count": 1,
+            "energy_down_count": 0,
             "arc_tags": ["jazz", "funk"],
             "projection_tags": ["house", "jazz", "techno"],
         }
@@ -1279,6 +1286,13 @@ def test_live_metadata_and_vote_ws_broadcast():
         assert payload["votes_consideres"] == 2
         assert payload["arc_tags"] == ["jazz", "funk"]
         assert payload["audience_tags"] == ["house", "jazz", "techno"]
+        assert payload["audience_tag_counts"] == [
+            {"tag": "house", "count": 1},
+            {"tag": "jazz", "count": 1},
+            {"tag": "techno", "count": 1},
+        ]
+        assert payload["energy_up_count"] == 1
+        assert payload["energy_down_count"] == 0
         assert payload["audience_energy_delta"] == 1.0
         assert payload["projection_tags"] == ["house", "jazz", "techno"]
         assert payload["creneau_actif"] == {

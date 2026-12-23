@@ -1354,6 +1354,37 @@ def test_live_metadata_and_vote_ws_broadcast():
             else:
                 raise AssertionError("Un créneau chevauchant doit être rejeté en 409.")
 
+            # Liquidsoap annotate: URI formatting
+            from app.api.v1 import liquidsoap
+
+            annotated_track = SimpleNamespace(
+                id=77,
+                titre="Annotated",
+                path="/media/music/annotated.mp3",
+                bpm=124.5,
+                camelot="8A",
+                intro_calme=True,
+                tags="house, funk",
+                outro_cue_sec=180.0,
+                duration=200.0,
+            )
+            uri = liquidsoap._format_liquidsoap_uri(annotated_track)
+            assert uri == (
+                'annotate:radio_bpm="124.5",radio_camelot="8A",'
+                'radio_intro_calme="true",radio_tags="house, funk",'
+                'liq_cue_out="182.5":'
+                '/media/music/annotated.mp3'
+            )
+
+            short_tail_track = SimpleNamespace(
+                id=78,
+                titre="ShortTail",
+                path="/media/music/short_tail.mp3",
+                outro_cue_sec=198.5,
+                duration=200.0,
+            )
+            assert liquidsoap._format_liquidsoap_uri(short_tail_track) == "/media/music/short_tail.mp3"
+
     asyncio.run(verify())
     print("SUCCESS: /now-playing et /ws exposent votes_consideres, projection_tags et creneau_actif.")
 

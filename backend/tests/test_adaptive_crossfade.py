@@ -75,8 +75,8 @@ def _render(directory: Path):
     ):
         _tone(directory / f"{name}.wav", frequency, amplitude, seconds)
 
-    for prefix, amplitude in (("filter_short", 0.4), ("filter_normal", 0.02)):
-        _two_tones(directory / f"{prefix}_a.wav", (200, 4000), amplitude)
+    for prefix, amplitude in (("filter_short", 0.4), ("filter_normal", 0.02), ("filter_club", 0.06)):
+        _two_tones(directory / f"{prefix}_a.wav", (80, 4000), amplitude)
         _two_tones(directory / f"{prefix}_b.wav", (100, 6000), amplitude)
 
     for name, tracks in {
@@ -89,10 +89,43 @@ def _render(directory: Path):
         "fx": ("a", "b"),
         "filter_short": ("filter_short_a", "filter_short_b"),
         "filter_normal": ("filter_normal_a", "filter_normal_b"),
+        "asym_a_loud": ("a", "low_b"),
+        "asym_b_loud": ("low_a", "b"),
     }.items():
         (directory / f"{name}.m3u").write_text(
             "".join(f"/work/{track}.wav\n" for track in tracks), encoding="utf-8"
         )
+
+    (directory / "dj_calm.m3u").write_text(
+        'annotate:radio_bpm="120",radio_camelot="8A",radio_intro_calme="false":/work/filter_short_a.wav\n'
+        'annotate:radio_bpm="120",radio_camelot="8A",radio_intro_calme="true":/work/filter_short_b.wav\n',
+        encoding="utf-8",
+    )
+    (directory / "dj_bpm_gap.m3u").write_text(
+        'annotate:radio_bpm="90",radio_camelot="8A",radio_intro_calme="false":/work/a.wav\n'
+        'annotate:radio_bpm="135",radio_camelot="8A",radio_intro_calme="false":/work/b.wav\n',
+        encoding="utf-8",
+    )
+    (directory / "dj_mix.m3u").write_text(
+        'annotate:radio_bpm="124",radio_camelot="8A",radio_intro_calme="false":/work/medium_a.wav\n'
+        'annotate:radio_bpm="126",radio_camelot="9A",radio_intro_calme="false":/work/medium_b.wav\n',
+        encoding="utf-8",
+    )
+    (directory / "tags_acoustic.m3u").write_text(
+        'annotate:radio_tags="acoustic":/work/filter_short_a.wav\n'
+        'annotate:radio_tags="jazz":/work/filter_short_b.wav\n',
+        encoding="utf-8",
+    )
+    (directory / "tags_club.m3u").write_text(
+        'annotate:radio_tags="house":/work/filter_club_a.wav\n'
+        'annotate:radio_tags="techno":/work/filter_club_b.wav\n',
+        encoding="utf-8",
+    )
+    (directory / "cue_out.m3u").write_text(
+        'annotate:liq_cue_out="5.5":/work/a.wav\n'
+        '/work/b.wav\n',
+        encoding="utf-8",
+    )
 
     result = subprocess.run(
         [
@@ -226,7 +259,7 @@ class AdaptiveCrossfadeTests(unittest.TestCase):
                         [path for path, _ in _starts(self.log, f"filter_{duration}_{mode}")],
                         [f"filter_{duration}_a.wav", f"filter_{duration}_b.wav"],
                     )
-                    a_low = _level(filtered, midpoint, 200) / _level(volume, midpoint, 200)
+                    a_low = _level(filtered, midpoint, 80) / _level(volume, midpoint, 80)
                     a_high = _level(filtered, midpoint, 4000) / _level(volume, midpoint, 4000)
                     b_low = _level(filtered, midpoint, 100) / _level(volume, midpoint, 100)
                     b_high = _level(filtered, midpoint, 6000) / _level(volume, midpoint, 6000)
@@ -237,8 +270,8 @@ class AdaptiveCrossfadeTests(unittest.TestCase):
                         self.assertLess(a_low, a_high * 0.8)
                         self.assertLess(b_high, b_low * 0.8)
                     a_affected, a_reference, b_affected, b_reference = (
-                        (4000, 200, 100, 6000) if mode == "low_high"
-                        else (200, 4000, 6000, 100)
+                        (4000, 80, 100, 6000) if mode == "low_high"
+                        else (80, 4000, 6000, 100)
                     )
 
                     def relative_band(moment, affected, reference):
@@ -279,6 +312,59 @@ class AdaptiveCrossfadeTests(unittest.TestCase):
             max(abs(a - b) for a, b in zip(normal_auto, normal_volume)),
             0,
         )
+
+    def test_dj_rules_adapt_duration_and_type_from_metadata(self):
+        calm = _read_audio(self.directory / "dj_calm.wav")
+        calm_volume = _read_audio(self.directory / "filter_short_volume.wav")
+        # intro_calme=true forces 2.5s overlap (13.5s total) instead of 1s (15.0s total)
+        self.assertAlmostEqual(len(calm) / RATE, 13.5, delta=0.15)
+        self.assertLess(len(calm), len(calm_volume))
+
+        bpm_gap = _read_audio(self.directory / "dj_bpm_gap.wav")
+        # BPM diff > 20 forces short 0.8s overlap (15.2s total)
+        self.assertAlmostEqual(len(bpm_gap) / RATE, 15.2, delta=0.15)
+        self.assertLess(_level(bpm_gap, 6.9, 880), 0.005)
+
+        dj_mix = _read_audio(self.directory / "dj_mix.wav")
+        # BPM diff <= 6 + compatible Camelot (8A -> 9A) forces 2.5s mix_dj (13.5s total)
+        self.assertAlmostEqual(len(dj_mix) / RATE, 13.5, delta=0.15)
+        self.assertIn("regle=mix_dj", self.log)
+        self.assertIn("regle=intro_calme", self.log)
+        self.assertIn("regle=anti_galop", self.log)
+
+    def test_asymmetric_fades_adapt_to_loud_and_soft_borders(self):
+        # A loud (-5 dB) -> B soft (-34 dB): B enters early (t=5.5s, 2.5s fade in), A holds then exits in 1.2s
+        a_loud = _read_audio(self.directory / "asym_a_loud.wav")
+        self.assertAlmostEqual(len(a_loud) / RATE, 13.5, delta=0.15)
+        self.assertGreater(_level(a_loud, 6.0, 440), 0.7)
+        self.assertGreater(_level(a_loud, 6.0, 880), 0.002)
+
+        # A soft (-34 dB) -> B loud (-5 dB): A fades out 2.5s, B delays 1.6s then plays full 8s (total ~15.1s)
+        b_loud = _read_audio(self.directory / "asym_b_loud.wav")
+        self.assertAlmostEqual(len(b_loud) / RATE, 15.1, delta=0.15)
+        self.assertLess(_level(b_loud, 6.2, 880), 0.005)
+        self.assertGreater(_level(b_loud, 7.6, 880), 0.3)
+        self.assertIn("out=1.2s in=2.5s", self.log)
+        self.assertIn("out=2.5s in=0.9s", self.log)
+
+    def test_genre_tags_select_volume_or_bass_swap(self):
+        # Loud acoustic/jazz tracks keep pure volume (equal to filter_short_volume)
+        acoustic = _read_audio(self.directory / "tags_acoustic.wav")
+        short_vol = _read_audio(self.directory / "filter_short_volume.wav")
+        self.assertEqual(len(acoustic), len(short_vol))
+        self.assertEqual(max(abs(a - b) for a, b in zip(acoustic, short_vol)), 0)
+        self.assertIn("regle=acoustique", self.log)
+
+        # Club tracks around -24 dB trigger bass swap (low_high) instead of pure volume
+        club = _read_audio(self.directory / "tags_club.wav")
+        self.assertIn("regle=club", self.log)
+        self.assertLess(_level(club, 6.9, 100), _level(club, 6.9, 6000) * 0.8)
+
+    def test_liq_cue_out_starts_crossfade_before_long_tail(self):
+        # a.wav (8s) cut at 5.5s + b.wav (8s) with 1s fade -> ~12.5s total instead of 15.0s
+        cue_out = _read_audio(self.directory / "cue_out.wav")
+        self.assertAlmostEqual(len(cue_out) / RATE, 12.5, delta=0.15)
+        self.assertGreater(_level(cue_out, 5.2, 880), 0.05)
 
     def test_frequency_sweeps_do_not_clip_correlated_loud_inputs(self):
         for mode in ("low_high", "high_low"):

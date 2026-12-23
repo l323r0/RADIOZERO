@@ -42,6 +42,8 @@ harbor_password = environment.get(default="change_this_harbor_dj_password", "LIQ
 
 # Jingle de secours d'urgence si la base de données / API est injoignable
 emergency = single("/media/jingles/emergency.mp3")
+api_failed = ref(false)
+last_nominal_ready = ref(time())
 
 # ------------------------------------------------------------------------------
 # 1. AUTOMATION DYNAMIQUE (request.dynamic)
@@ -62,16 +64,19 @@ def get_next_track() =
       body = string.trim(response)
       log("DEBUG: HTTP #{status} - body='#{body}'")
       if status != 200 or body == "" or body == "null" then
-        log("Alerte: Réponse invalide (HTTP #{status}). Piste de secours.")
-        request.create("/media/jingles/emergency.mp3")
+        log("Alerte: Réponse invalide (HTTP #{status}). Activation du secours si indisponibilité prolongée.")
+        api_failed.set(true)
+        null()
       else
         log("Succès: Piste suivante programmée: #{body}")
+        api_failed.set(false)
         if adaptive_crossfade_enabled then crossfade_gate.requested() end
         request.create(body)
       end
     catch err do
       log("Erreur HTTP FastAPI: #{err}")
-      request.create("/media/jingles/emergency.mp3")
+      api_failed.set(true)
+      null()
     end
   end
 end
@@ -87,6 +92,8 @@ transition_fx_source = request.queue(id="transition_fx", interactive=false)
 
 def skip_with_optional_fx(fx_path) =
   try
+    last_nominal_ready.set(time())
+    api_failed.set(false)
     if fx_path != "" then transition_fx_source.push(request.create(fx_path)) end
     if adaptive_crossfade_enabled then crossfade_gate.reset() end
     automation_source.set_queue([])
@@ -172,7 +179,8 @@ live_harbor = input.harbor(
 # 3. ROUTAGE DU SIGNAL (FALLBACK PRIORITAIRE LIQUIDSOAP 2.2+)
 # ------------------------------------------------------------------------------
 # Les FX de skip sont joués comme clips autonomes.
-automation_radio =
+# Le secours emergency.mp3 n'est activé qu'en cas critique (panne API ou absence > 4s).
+nominal_radio =
   if adaptive_crossfade_enabled then
     def mark_fx(_) = [("radio_zero_kind", "fx")] end
     def mark_music(m) =
@@ -181,18 +189,34 @@ automation_radio =
     end
     marked_transition_fx = metadata.map(mark_fx, transition_fx_source)
     marked_music = metadata.map(mark_music, automation_source)
-    marked_emergency = metadata.map(fun (_) -> [("radio_zero_kind", "emergency")], emergency)
     sources = fallback(
       track_sensitive=true,
-      [marked_transition_fx, marked_music, marked_emergency]
+      [marked_transition_fx, marked_music]
     )
     radio_adaptive_crossfade(transition_mode=transition_mode, sources)
   else
     fallback(
       track_sensitive=true,
-      [transition_fx_source, automation_source, emergency]
+      [transition_fx_source, automation_source]
     )
   end
+
+nominal_radio = source.on_frame(nominal_radio, fun () -> last_nominal_ready.set(time()))
+
+def emergency_allowed() =
+  api_failed() or (time() - last_nominal_ready() >= 4.0)
+end
+
+marked_emergency = metadata.map(fun (_) -> [("radio_zero_kind", "emergency")], emergency)
+emergency_gate = switch(
+  track_sensitive=false,
+  [(emergency_allowed, marked_emergency)]
+)
+
+automation_radio = fallback(
+  track_sensitive=false,
+  [nominal_radio, emergency_gate]
+)
 
 # Fallback prioritaire :
 # 1. live_harbor (si connecté)

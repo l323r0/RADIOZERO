@@ -29,6 +29,37 @@ CURRENT_TRACK_STARTED_AT_KEY = "current_track_started_at"
 CURRENT_TRACK_ENERGY_KEY = "current_track_energie"
 _next_selection_lock = asyncio.Lock()
 
+
+def _escape_annotate_value(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ").replace("\r", " ")
+
+
+def _format_liquidsoap_uri(track) -> str:
+    annotations = []
+    bpm = getattr(track, "bpm", None)
+    if bpm is not None:
+        annotations.append(f'radio_bpm="{_escape_annotate_value(str(round(float(bpm), 2)))}"')
+    camelot = getattr(track, "camelot", None)
+    if camelot:
+        annotations.append(f'radio_camelot="{_escape_annotate_value(str(camelot).strip())}"')
+    intro_calme = getattr(track, "intro_calme", None)
+    if intro_calme is not None:
+        annotations.append(f'radio_intro_calme="{"true" if intro_calme else "false"}"')
+    tags = getattr(track, "tags", None)
+    if tags:
+        annotations.append(f'radio_tags="{_escape_annotate_value(str(tags).strip())}"')
+    outro_cue = getattr(track, "outro_cue_sec", None)
+    duration = getattr(track, "duration", None)
+    if outro_cue is not None and duration is not None:
+        outro_val = float(outro_cue)
+        dur_val = float(duration)
+        if outro_val > 10.0 and dur_val > 0.0 and outro_val < dur_val - 3.0:
+            cue_out = round(min(dur_val, outro_val + 2.5), 2)
+            annotations.append(f'liq_cue_out="{cue_out}"')
+    if not annotations:
+        return track.path
+    return f"annotate:{','.join(annotations)}:{track.path}"
+
 _RECORD_STARTED_TRACK = """
 local incoming_started_at = tonumber(ARGV[2])
 local current_started_at = tonumber(redis.call("GET", KEYS[2]))
@@ -122,7 +153,7 @@ async def get_next_track(
         f"| Chemin='{selected_track.path}' | Score={arc_res.score if arc_res else 0.0} "
         f"| Fallback={arc_res.fallback_level if arc_res else 0} | HardCut={arc_res.hard_cut_fx if arc_res else False}"
     )
-    return f"{selected_track.path}\n"
+    return f"{_format_liquidsoap_uri(selected_track)}\n"
 
 
 class TrackStartedPayload(BaseModel):

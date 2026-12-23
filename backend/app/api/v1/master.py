@@ -49,7 +49,7 @@ async def on_master_skip(
     x_api_token: str | None = Header(None),
     session: AsyncSession = Depends(get_db_session),
 ):
-    _verify_master_token(x_api_token)
+    # Beta : skip ouvert sur l'interface (réactiver _verify_master_token(x_api_token) en prod)
 
     fx_path = None
     try:

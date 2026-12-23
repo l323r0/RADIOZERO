@@ -2,12 +2,31 @@
   <div class="app-shell" :class="{ eco: isEco }">
     <AdminConsole v-if="isAdminRoute" />
 
-    <template v-else>
+    <main v-else-if="betaLocked" class="center-stage beta-gate">
+      <h1 class="track-title">RADIO-ZERO</h1>
+      <form class="gate-form" @submit.prevent="submitBetaPassword()">
+        <input
+          v-model="betaPassword"
+          type="password"
+          class="gate-input"
+          placeholder="MOT DE PASSE"
+          autocomplete="current-password"
+          autofocus
+        />
+        <button type="submit" class="play-btn">ENTRER</button>
+      </form>
+      <p v-if="betaError" class="feedback">{{ betaError }}</p>
+    </main>
+
+    <template v-else-if="betaChecked">
       <header class="top-bar">
         <span class="brand">RADIO-ZERO</span>
         <div class="top-actions">
           <button class="pill" @click="isEco = !isEco">
             {{ isEco ? "FULL" : "ECO" }}
+          </button>
+          <button class="pill skip-pill" :disabled="isSkipping" @click="triggerSkip">
+            SKIP
           </button>
           <button
             class="pill"
@@ -46,6 +65,9 @@
         >
           {{ audioStatusLabel }}
         </button>
+        <p v-if="skipFeedback" class="feedback skip-feedback">
+          {{ skipFeedback }}
+        </p>
       </main>
 
       <footer v-if="!isEco" class="bottom-bar">
@@ -160,6 +182,10 @@ const wsUrl =
 const streamUrl = import.meta.env.VITE_STREAM_URL || "/live.opus";
 
 const isAdminRoute = window.location.pathname.startsWith("/admin");
+const betaChecked = ref(false);
+const betaLocked = ref(false);
+const betaPassword = ref("");
+const betaError = ref("");
 const isEco = ref(false);
 const activeDrawer = ref(null);
 
@@ -258,6 +284,28 @@ const audioStatusLabel = computed(() => {
     return streamReconnectAttempts.value ? "RECONNEXION" : "CONNEXION";
   return isPlaying.value ? "PAUSE / EN DIRECT" : "LECTURE";
 });
+
+const isSkipping = ref(false);
+const skipFeedback = ref("");
+
+async function triggerSkip() {
+  if (isSkipping.value) return;
+  isSkipping.value = true;
+  skipFeedback.value = "";
+  try {
+    const res = await fetch(`${apiBase}/master/skip`, { method: "POST" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (data.status !== "skip_requested")
+      throw new Error("Réponse de skip inattendue");
+    setTimeout(fetchNowPlaying, 1500);
+    setTimeout(fetchNowPlaying, 3500);
+  } catch (err) {
+    skipFeedback.value = `Erreur skip : ${err.message}`;
+  } finally {
+    isSkipping.value = false;
+  }
+}
 
 let ws = null;
 let wsReconnectTimer = null;
@@ -490,8 +538,7 @@ function handleNetworkOnline() {
 
 let pollTicks = 0;
 
-onMounted(() => {
-  if (isAdminRoute) return;
+function startRadioLoop() {
   fetchNowPlaying();
   connectWs();
   document.addEventListener("visibilitychange", handleVisibilityChange);
@@ -503,6 +550,63 @@ onMounted(() => {
     }
     fetchNowPlaying();
   }, 5000);
+}
+
+async function submitBetaPassword(candidate = betaPassword.value) {
+  betaError.value = "";
+  try {
+    const res = await fetch(`${apiBase}/beta/unlock`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: candidate }),
+    });
+    if (!res.ok) {
+      betaError.value = "MOT DE PASSE INCORRECT";
+      return false;
+    }
+    betaLocked.value = false;
+    betaChecked.value = true;
+    startRadioLoop();
+    return true;
+  } catch {
+    betaError.value = "ERREUR CONNEXION";
+    return false;
+  }
+}
+
+async function initBetaGate() {
+  const params = new URLSearchParams(window.location.search);
+  const urlCode = params.get("k") || params.get("pass");
+  if (urlCode) {
+    params.delete("k");
+    params.delete("pass");
+    const cleanQuery = params.toString();
+    const cleanUrl = `${window.location.pathname}${cleanQuery ? `?${cleanQuery}` : ""}`;
+    window.history.replaceState({}, "", cleanUrl);
+    if (await submitBetaPassword(urlCode)) return;
+  }
+  try {
+    const res = await fetch(`${apiBase}/beta/status`, { credentials: "include" });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.required) {
+        betaLocked.value = true;
+        betaChecked.value = true;
+        return;
+      }
+    }
+  } catch {
+    // repli direct si statut indisponible
+  }
+  betaLocked.value = false;
+  betaChecked.value = true;
+  startRadioLoop();
+}
+
+onMounted(() => {
+  if (isAdminRoute) return;
+  initBetaGate();
 });
 
 onBeforeUnmount(() => {
@@ -670,6 +774,43 @@ onBeforeUnmount(() => {
   background: #e02418;
   border-color: #e02418;
   color: #000000;
+}
+.skip-pill {
+  background: #e02418;
+  border-left: 1px solid #f4e4c1;
+  color: #000000;
+  font-weight: 800;
+}
+.skip-pill:disabled {
+  background: #000000;
+  color: #e02418;
+  cursor: wait;
+}
+.skip-feedback {
+  margin-top: 1rem;
+  color: #e02418;
+}
+.gate-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1.75rem;
+  align-items: stretch;
+}
+.gate-input {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 0.95rem 1.1rem;
+  border: 2px solid #f4e4c1;
+  border-radius: 0;
+  background: #000000;
+  color: #f4e4c1;
+  font-family: inherit;
+  font-size: clamp(1rem, 2.2vw, 1.15rem);
+  letter-spacing: 0.08em;
+}
+.gate-form .play-btn {
+  margin-top: 0;
 }
 .drawer {
   margin: 0 clamp(0.75rem, 3.5vw, 2.5rem) clamp(0.9rem, 3vw, 1.5rem);

@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     BACKEND_PORT: int = 8080
     SECRET_KEY: str = "default_secret_key"
     LIQUIDSOAP_API_TOKEN: str = ""
+    BETA_ACCESS_PASSWORD: Optional[str] = None
 
     # Icecast
     ICECAST_HOST: str = "icecast"

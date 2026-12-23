@@ -1,11 +1,13 @@
 from datetime import datetime
+import secrets
 from typing import List, Optional
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 import redis.asyncio as aioredis
 
+from app.core.config import settings
 from app.core.database import get_db_session, get_redis
 from app.models.track import PlayHistory, Track
 from app.services.selection_context import (
@@ -173,3 +175,42 @@ async def get_now_playing(
 ):
     """Retourne le titre en cours de diffusion et l'historique des 3 pistes précédentes."""
     return await get_now_playing_data(session, redis)
+
+
+class BetaUnlockInput(BaseModel):
+    password: str
+
+
+def _beta_cookie_token(password: str) -> str:
+    import hashlib
+    return hashlib.sha256(f"{settings.SECRET_KEY}:{password}".encode("utf-8")).hexdigest()[:32]
+
+
+@router.get("/beta/status")
+async def get_beta_status(request: Request):
+    expected = (settings.BETA_ACCESS_PASSWORD or "").strip()
+    if not expected:
+        return {"required": False, "unlocked": True}
+    cookie_val = request.cookies.get("radio_beta", "")
+    unlocked = secrets.compare_digest(cookie_val, _beta_cookie_token(expected))
+    return {"required": not unlocked, "unlocked": unlocked}
+
+
+@router.post("/beta/unlock")
+async def unlock_beta(payload: BetaUnlockInput, response: Response):
+    expected = (settings.BETA_ACCESS_PASSWORD or "").strip()
+    if not expected:
+        return {"unlocked": True}
+    if not secrets.compare_digest(payload.password.strip(), expected):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Mot de passe incorrect.",
+        )
+    response.set_cookie(
+        key="radio_beta",
+        value=_beta_cookie_token(expected),
+        httponly=True,
+        samesite="lax",
+        max_age=86400 * 30,
+    )
+    return {"unlocked": True}

@@ -109,16 +109,6 @@
       </section>
 
       <section v-if="!isEco && activeDrawer === 'influence'" class="drawer">
-        <div class="drawer-header">
-          <h3>Influencer la suite</h3>
-          <div v-if="voteRemainingSec > 0" class="vote-meta">
-            <span class="vote-ttl">{{ voteTtlLabel }}</span>
-            <button type="button" class="clear-vote-btn" @click="clearMyVote">
-              EFFACER
-            </button>
-          </div>
-        </div>
-
         <div class="energy-control">
           <span class="energy-label">Énergie</span>
           <div class="energy-stepper">
@@ -310,12 +300,6 @@ const audioStatusLabel = computed(() => {
   return isPlaying.value ? "PAUSE / EN DIRECT" : "LECTURE";
 });
 
-const voteTtlLabel = computed(() => {
-  if (voteRemainingSec.value <= 0) return "";
-  const mins = Math.ceil(voteRemainingSec.value / 60);
-  return `ACTIF · ${mins} MIN`;
-});
-
 const isSkipping = ref(false);
 const skipFeedback = ref("");
 
@@ -467,27 +451,6 @@ function scheduleVoteExpiration(ttlSec = 600) {
       voteFeedback.value = "";
     }
   }, 1000);
-}
-
-async function clearMyVote() {
-  clearTimeout(voteDebounce);
-  clearInterval(voteTtlTimer);
-  voteRemainingSec.value = 0;
-  voteEnergy.value = 3;
-  selectedTags.value = [];
-  voteFeedback.value = "";
-  try {
-    const res = await fetch(`${apiBase}/votes/me`, {
-      method: "DELETE",
-      credentials: "include",
-    });
-    if (res.ok) {
-      const data = await res.json();
-      totalVotes.value = data.total_votes ?? 0;
-    }
-  } catch {
-    // silence
-  }
 }
 
 async function fetchMyVote() {
@@ -926,50 +889,6 @@ onBeforeUnmount(() => {
   text-transform: uppercase;
   border-bottom: 1px solid #f4e4c1;
   padding-bottom: 0.6rem;
-}
-.drawer-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-  border-bottom: 1px solid #f4e4c1;
-  padding-bottom: 0.6rem;
-  margin-bottom: 1.15rem;
-}
-.drawer-header h3 {
-  margin: 0;
-  border-bottom: none;
-  padding-bottom: 0;
-}
-.vote-meta {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
-}
-.vote-ttl {
-  font-size: clamp(0.82rem, 1.8vw, 0.94rem);
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: #e02418;
-}
-.clear-vote-btn {
-  border: 1px solid #f4e4c1;
-  border-radius: 0;
-  background: #000000;
-  color: #f4e4c1;
-  padding: 0.35rem 0.65rem;
-  font-family: inherit;
-  font-size: clamp(0.78rem, 1.7vw, 0.88rem);
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  cursor: pointer;
-}
-.clear-vote-btn:hover,
-.clear-vote-btn:active {
-  background: #e02418;
-  border-color: #e02418;
-  color: #000000;
 }
 .menu-text {
   font-size: clamp(1.02rem, 2.2vw, 1.16rem);

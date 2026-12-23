@@ -99,7 +99,6 @@
       </section>
 
       <section v-if="!isEco && activeDrawer === 'history'" class="drawer">
-        <h3>Historique récent</h3>
         <ul class="history-list">
           <li v-for="(item, idx) in history" :key="idx">
             <strong>{{ item.titre }}</strong> — {{ item.artiste }}
@@ -992,7 +991,7 @@ onBeforeUnmount(() => {
 .history-list {
   list-style: none;
   padding: 0;
-  margin: 0.5rem 0 0;
+  margin: 0;
   display: flex;
   flex-direction: column;
   gap: 0.75rem;

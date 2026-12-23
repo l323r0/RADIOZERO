@@ -25,9 +25,6 @@
           <button class="pill" @click="isEco = !isEco">
             {{ isEco ? "FULL" : "ECO" }}
           </button>
-          <button class="pill skip-pill" :disabled="isSkipping" @click="triggerSkip">
-            SKIP
-          </button>
           <button
             class="pill"
             :class="{ active: activeDrawer === 'menu' }"
@@ -66,9 +63,6 @@
         >
           {{ audioStatusLabel }}
         </button>
-        <p v-if="skipFeedback" class="feedback skip-feedback">
-          {{ skipFeedback }}
-        </p>
       </main>
 
       <footer v-if="!isEco" class="bottom-bar">
@@ -307,28 +301,6 @@ const audioStatusLabel = computed(() => {
     return streamReconnectAttempts.value ? "RECONNEXION" : "CONNEXION";
   return isPlaying.value ? "PAUSE / EN DIRECT" : "LECTURE";
 });
-
-const isSkipping = ref(false);
-const skipFeedback = ref("");
-
-async function triggerSkip() {
-  if (isSkipping.value) return;
-  isSkipping.value = true;
-  skipFeedback.value = "";
-  try {
-    const res = await fetch(`${apiBase}/master/skip`, { method: "POST" });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    if (data.status !== "skip_requested")
-      throw new Error("Réponse de skip inattendue");
-    setTimeout(fetchNowPlaying, 1500);
-    setTimeout(fetchNowPlaying, 3500);
-  } catch (err) {
-    skipFeedback.value = `Erreur skip : ${err.message}`;
-  } finally {
-    isSkipping.value = false;
-  }
-}
 
 let ws = null;
 let wsReconnectTimer = null;
@@ -846,21 +818,6 @@ onBeforeUnmount(() => {
   background: #e02418;
   border-color: #e02418;
   color: #000000;
-}
-.skip-pill {
-  background: #e02418;
-  border-left: 1px solid #f4e4c1;
-  color: #000000;
-  font-weight: 800;
-}
-.skip-pill:disabled {
-  background: #000000;
-  color: #e02418;
-  cursor: wait;
-}
-.skip-feedback {
-  margin-top: 1rem;
-  color: #e02418;
 }
 .gate-form {
   display: flex;

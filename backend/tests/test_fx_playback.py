@@ -180,12 +180,13 @@ def test_skip_attempts_available_fx_and_still_skips_if_none_or_database_fails():
             else:
                 raise AssertionError("Un échec de skip doit remonter en HTTP 503.")
 
-        with (
-            patch.object(master.settings, "LIQUIDSOAP_API_TOKEN", "secret-token"),
-            patch.object(master, "request_liquidsoap_skip", new=AsyncMock(return_value=True)),
-        ):
-            res = await master.on_master_skip(x_api_token="wrong", session=FakeSession([]))
-            assert res == {"status": "skip_requested"}
+        with patch.object(master.settings, "LIQUIDSOAP_API_TOKEN", "secret-token"):
+            try:
+                await master.on_master_skip(x_api_token="wrong", session=FakeSession([]))
+            except HTTPException as error:
+                assert error.status_code == 401
+            else:
+                raise AssertionError("Un skip sans token valide doit être refusé en HTTP 401.")
 
     asyncio.run(verify())
 

@@ -12,6 +12,7 @@ Gère :
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 from datetime import datetime
@@ -635,6 +636,47 @@ def extract_essentia_descriptors(file_path: str, bpm_hint: Optional[float] = Non
     return result
 
 
+def _measure_segment_rms_ffmpeg(file_path: str, start_from_end: bool, duration_sec: float) -> Optional[float]:
+    """Mesure le RMS linéaire moyen d'un segment via FFmpeg volumedetect."""
+    cmd = ["ffmpeg", "-hide_banner", "-nostats"]
+    if start_from_end:
+        cmd.extend(["-sseof", f"-{duration_sec:.3f}"])
+    else:
+        cmd.extend(["-t", f"{duration_sec:.3f}"])
+    cmd.extend(["-i", file_path, "-af", "volumedetect", "-f", "null", "-"])
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15, check=False)
+    except Exception:
+        return None
+    match = re.search(r"mean_volume:\s*([-+]?\d+(?:\.\d+)?)\s*dB", proc.stderr or "")
+    if not match:
+        return None
+    mean_db = float(match.group(1))
+    return round(10.0 ** (mean_db / 20.0), 5)
+
+
+def extract_edge_descriptors_ffmpeg(
+    file_path: str,
+    bpm_hint: Optional[float] = None,
+    duration_hint: Optional[float] = None,
+) -> Dict[str, object]:
+    """Fallback FFmpeg sans Essentia pour calculer rms_edge_in, rms_edge_out et intro_calme."""
+    eff_bpm = float(bpm_hint) if bpm_hint and 40.0 < float(bpm_hint) < 250.0 else 120.0
+    duration = float(duration_hint) if duration_hint and float(duration_hint) > 0 else 0.0
+    if duration <= 0:
+        duration = get_audio_duration(file_path)
+    win_sec = min(duration / 2.0, max(3.0, (60.0 / eff_bpm) * 16.0)) if duration > 0 else 4.0
+
+    rms_in = _measure_segment_rms_ffmpeg(file_path, start_from_end=False, duration_sec=win_sec)
+    rms_out = _measure_segment_rms_ffmpeg(file_path, start_from_end=True, duration_sec=win_sec)
+    intro_calme = bool(rms_in is not None and rms_in < 0.08)
+    return {
+        "rms_edge_in": rms_in,
+        "rms_edge_out": rms_out,
+        "intro_calme": intro_calme,
+    }
+
+
 def analyze_music_audio(file_path: str, fallback_bpm: Optional[float] = None) -> Dict[str, object]:
     """
     Analyse audio complète en UNE SEULE passe Essentia (MonoLoader unique).
@@ -673,6 +715,10 @@ def analyze_music_audio(file_path: str, fallback_bpm: Optional[float] = None) ->
     except ImportError:
         output["calculated_bpm"] = calculate_bpm(file_path, fallback_bpm=fallback_bpm)
         output["key_result"] = calculate_key(file_path)
+        edge = extract_edge_descriptors_ffmpeg(file_path, bpm_hint=output["calculated_bpm"])
+        descriptors["rms_edge_in"] = edge["rms_edge_in"]
+        descriptors["rms_edge_out"] = edge["rms_edge_out"]
+        descriptors["intro_calme"] = edge["intro_calme"]
         return output
 
     try:

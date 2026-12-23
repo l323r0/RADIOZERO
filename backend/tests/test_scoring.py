@@ -1433,14 +1433,10 @@ def test_live_metadata_and_vote_ws_broadcast():
             assert liquidsoap._compute_arc_projection_tags([b1, b2, b3]) == ["disco", "funk", "afro"]
 
             # Tag update refreshes active_vote_choice TTL so energy and tags expire together
-            redis.expired_calls = []
-            with patch.object(votes.manager, "broadcast", side_effect=fake_broadcast):
-                await votes.submit_vote(VoteInput(energie=None, tags=["disco"]), req_up, Response(), redis)
-            # No choice for req_up in `redis`, so test with `r-up` in `rel_redis`
             rel_redis.expired_calls = []
             with patch.object(votes.manager, "broadcast", side_effect=fake_broadcast):
-                await votes.submit_vote(VoteInput(energie=None, tags=["disco"]), req_up, Response(), rel_redis)
-            assert ("active_vote_choice:r-up", votes.VOTE_TTL_SEC) in rel_redis.expired_calls
+                await votes.submit_vote(VoteInput(energie=None, tags=["disco"]), req_down, Response(), rel_redis)
+            assert ("active_vote_choice:r-down", votes.VOTE_TTL_SEC) in rel_redis.expired_calls
 
     asyncio.run(verify())
     print("SUCCESS: /now-playing et /ws exposent votes_consideres, projection_tags et creneau_actif.")

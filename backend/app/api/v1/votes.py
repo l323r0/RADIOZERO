@@ -17,7 +17,11 @@ import redis.asyncio as aioredis
 from app.api.v1.websockets import manager
 from app.core.database import get_redis
 from app.schemas.vote import VoteInput, VoteSummary
-from app.services.selection_context import read_track_votes_from_redis
+from app.services.selection_context import (
+    ACTIVE_VOTERS_KEY,
+    VOTE_TTL_SEC,
+    read_active_votes_from_redis,
+)
 
 router = APIRouter(prefix="/votes", tags=["Votes"])
 
@@ -98,76 +102,71 @@ async def submit_vote(
             detail="Trop de votes envoyés. Réessayez dans quelques secondes.",
         )
 
-    # 3. Récupération de l'identifiant de la piste active
+    # 3. Récupération de l'identifiant et énergie de la piste active
     current_track_id = await redis.get("current_track_id")
     track_id = int(current_track_id) if current_track_id else 0
+    current_energy_raw = await redis.get("current_track_energie")
+    base_energy = None
+    if current_energy_raw is not None:
+        try:
+            base_energy = int(float(current_energy_raw))
+        except (TypeError, ValueError):
+            base_energy = None
 
-    if vote_data.track_id is not None and vote_data.track_id != track_id:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Le morceau en cours vient de changer.",
-        )
+    choice_key = f"active_vote_choice:{session_id}"
+    tags_key = f"active_vote_tags:{session_id}"
 
-    vote_key = f"vote:{track_id}:{session_id}"
-    vote_choice_key = f"vote_choice:{track_id}:{session_id}"
-    votes_set_key = f"track_votes:{track_id}"
-
-    existing_choice_raw = await redis.get(vote_choice_key)
-    existing_energy_raw = await redis.get(vote_key)
+    existing_choice_raw = await redis.get(choice_key)
     if vote_data.energie is not None:
-        locked_choice_raw = existing_choice_raw if existing_choice_raw is not None else existing_energy_raw
-        if locked_choice_raw is not None:
-            existing_choice = int(locked_choice_raw)
+        if existing_choice_raw is not None:
+            existing_choice = int(existing_choice_raw)
             if existing_choice in (2, 4) and vote_data.energie != existing_choice:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
-                    detail="Le vote d'énergie (-1 ou +1) est déjà verrouillé pour ce titre.",
+                    detail="Le vote d'énergie (-1 ou +1) est actif pendant 10 minutes.",
                 )
-        resolved_energy = vote_data.energie
-        if vote_data.energie in (2, 4):
-            current_energy_raw = await redis.get("current_track_energie")
-            if current_energy_raw is not None:
-                try:
-                    base_energy = int(float(current_energy_raw))
-                    if 1 <= base_energy <= 5:
-                        delta = -1 if vote_data.energie == 2 else 1
-                        resolved_energy = max(1, min(5, base_energy + delta))
-                except (TypeError, ValueError):
-                    pass
-        # 1 vote d'énergie (-1 ou +1) verrouillé par morceau (TTL sécurité 3600s)
-        await redis.set(vote_choice_key, vote_data.energie, ex=3600)
-        await redis.set(vote_key, resolved_energy, ex=3600)
+        # 1 vote d'énergie (-1 ou +1) actif 10 minutes (TTL 600s)
+        await redis.set(choice_key, vote_data.energie, ex=VOTE_TTL_SEC)
 
-    # Tags optionnels si fournis dans le payload
+    # Tags modifiables librement, actifs 10 minutes (TTL 600s)
     tags: Optional[List[str]] = getattr(vote_data, "tags", None)
     clean_tags = ""
     if tags is not None:
         clean_tags = ",".join(sorted({str(t).strip().lower() for t in tags if str(t).strip()}))
-        await redis.set(f"vote_tags:{track_id}:{session_id}", clean_tags, ex=3600)
+        if clean_tags:
+            await redis.set(tags_key, clean_tags, ex=VOTE_TTL_SEC)
+        elif hasattr(redis, "delete"):
+            await redis.delete(tags_key)
+        else:
+            await redis.set(tags_key, "", ex=1)
 
-    if vote_data.energie is not None or clean_tags or existing_energy_raw is not None or existing_choice_raw is not None:
-        await redis.sadd(votes_set_key, session_id)
-        await redis.expire(votes_set_key, 3600)
+    if vote_data.energie is not None or clean_tags or existing_choice_raw is not None:
+        await redis.sadd(ACTIVE_VOTERS_KEY, session_id)
+        await redis.expire(ACTIVE_VOTERS_KEY, VOTE_TTL_SEC * 2)
 
-    # 4. Agrégation temps réel
-    valid_votes, projection_tags, total = await read_track_votes_from_redis(redis, track_id)
+    # 4. Agrégation temps réel des votes actifs (10 min)
+    valid_votes, audience_tags, deltas, total = await read_active_votes_from_redis(
+        redis, base_energy=base_energy
+    )
     avg_energy = round(sum(valid_votes) / len(valid_votes), 2) if valid_votes else None
+    avg_delta = round(sum(deltas) / len(deltas), 2) if deltas else None
     dissensus = calc_dissensus(valid_votes)
 
     await redis.set(f"track_dissensus:{track_id}", str(dissensus), ex=3600)
 
-    if not projection_tags:
-        raw_projected = await redis.get("next_projection_tags")
-        if raw_projected:
-            projection_tags = [
-                t.strip().lower() for t in str(raw_projected).split(",") if t.strip()
-            ][:3]
+    arc_tags: List[str] = []
+    raw_projected = await redis.get("next_projection_tags")
+    if raw_projected:
+        arc_tags = [t.strip().lower() for t in str(raw_projected).split(",") if t.strip()][:3]
 
     await manager.broadcast({
         "event": "votes_updated",
         "track_id": track_id,
         "votes_consideres": total,
-        "projection_tags": projection_tags,
+        "audience_tags": audience_tags,
+        "audience_energy_delta": avg_delta,
+        "arc_tags": arc_tags,
+        "projection_tags": audience_tags or arc_tags,
     })
 
     return VoteSummary(
@@ -175,3 +174,26 @@ async def submit_vote(
         target_energy=avg_energy,
         total_votes=total,
     )
+
+
+@router.get("/me")
+async def get_my_active_vote(
+    request: Request,
+    redis: aioredis.Redis = Depends(get_redis),
+):
+    """Retourne le vote encore actif (TTL 10 min) de la session courante."""
+    session_id = request.cookies.get(SESSION_COOKIE)
+    if not session_id:
+        return {"energie": None, "tags": [], "ttl_sec": 0}
+
+    choice_raw = await redis.get(f"active_vote_choice:{session_id}")
+    tags_raw = await redis.get(f"active_vote_tags:{session_id}")
+    ttl_choice = await redis.ttl(f"active_vote_choice:{session_id}") if choice_raw is not None else 0
+    ttl_tags = await redis.ttl(f"active_vote_tags:{session_id}") if tags_raw else 0
+    ttl_sec = max(0, ttl_choice, ttl_tags)
+
+    return {
+        "energie": int(choice_raw) if choice_raw is not None else None,
+        "tags": [t.strip().lower() for t in str(tags_raw or "").split(",") if t.strip()],
+        "ttl_sec": ttl_sec,
+    }

@@ -13,6 +13,7 @@ from app.models.track import PlayHistory, Track
 from app.services.selection_context import (
     calc_alpha,
     get_active_creneau,
+    read_active_votes_from_redis,
     read_track_votes_from_redis,
 )
 
@@ -42,6 +43,9 @@ class NowPlayingResponse(BaseModel):
     history: List[NowPlayingTrack] = []
     votes_consideres: int = 0
     projection_tags: List[str] = []
+    arc_tags: List[str] = []
+    audience_tags: List[str] = []
+    audience_energy_delta: Optional[float] = None
     creneau_actif: Optional[CreneauActifInfo] = None
 
 
@@ -51,28 +55,38 @@ async def _load_live_metadata(
     track_id: Optional[int],
 ) -> dict:
     votes_consideres = 0
-    projection_tags: List[str] = []
+    audience_tags: List[str] = []
+    audience_energy_delta: Optional[float] = None
+    arc_tags: List[str] = []
 
     if redis is not None:
-        if track_id is not None:
+        try:
+            _energies, audience_tags, deltas, votes_consideres = await read_active_votes_from_redis(
+                redis
+            )
+            if deltas:
+                audience_energy_delta = round(sum(deltas) / len(deltas), 2)
+        except Exception:
+            pass
+
+        if votes_consideres == 0 and track_id is not None:
             try:
-                _energies, projection_tags, votes_consideres = await read_track_votes_from_redis(
+                _energies, audience_tags, votes_consideres = await read_track_votes_from_redis(
                     redis, track_id
                 )
             except Exception:
                 pass
 
-        if not projection_tags:
-            try:
-                raw_projected = await redis.get("next_projection_tags")
-                if raw_projected:
-                    projection_tags = [
-                        t.strip().lower()
-                        for t in str(raw_projected).split(",")
-                        if t.strip()
-                    ][:3]
-            except Exception:
-                pass
+        try:
+            raw_projected = await redis.get("next_projection_tags")
+            if raw_projected:
+                arc_tags = [
+                    t.strip().lower()
+                    for t in str(raw_projected).split(",")
+                    if t.strip()
+                ][:3]
+        except Exception:
+            pass
 
     creneau_actif = None
     try:
@@ -94,7 +108,10 @@ async def _load_live_metadata(
 
     return {
         "votes_consideres": votes_consideres,
-        "projection_tags": projection_tags,
+        "projection_tags": audience_tags or arc_tags,
+        "arc_tags": arc_tags,
+        "audience_tags": audience_tags,
+        "audience_energy_delta": audience_energy_delta,
         "creneau_actif": creneau_actif,
     }
 

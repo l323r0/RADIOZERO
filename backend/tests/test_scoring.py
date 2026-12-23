@@ -1202,8 +1202,20 @@ def test_live_metadata_and_vote_ws_broadcast():
             self.store[k] = str(v)
             return True
 
+        async def delete(self, k):
+            self.store.pop(k, None)
+            return 1
+
+        async def ttl(self, k):
+            return 600 if k in self.store else -2
+
         async def sadd(self, k, v):
             self.sets.setdefault(k, set()).add(v)
+
+        async def srem(self, k, *values):
+            s = self.sets.get(k, set())
+            for v in values:
+                s.discard(v)
 
         async def smembers(self, k):
             return self.sets.get(k, set())
@@ -1257,17 +1269,26 @@ def test_live_metadata_and_vote_ws_broadcast():
             "event": "votes_updated",
             "track_id": 42,
             "votes_consideres": 2,
+            "audience_tags": ["house", "jazz", "techno"],
+            "audience_energy_delta": 1.0,
+            "arc_tags": ["jazz", "funk"],
             "projection_tags": ["house", "jazz", "techno"],
         }
 
         payload = await radio.get_now_playing_data(FakeSession([(track, now)], creneau=creneau), redis)
         assert payload["votes_consideres"] == 2
+        assert payload["arc_tags"] == ["jazz", "funk"]
+        assert payload["audience_tags"] == ["house", "jazz", "techno"]
+        assert payload["audience_energy_delta"] == 1.0
         assert payload["projection_tags"] == ["house", "jazz", "techno"]
         assert payload["creneau_actif"] == {
             "actif": True,
             "raison": "Soirée Jazz",
             "focus_tags": ["jazz", "fusion"],
         }
+
+        me = await votes.get_my_active_vote(req, redis)
+        assert me == {"energie": 4, "tags": ["house", "techno"], "ttl_sec": 600}
 
         # Relative energy: -1 (2) on track energie=5 resolves to 4, +1 (4) on energie=5 stays capped at 5
         rel_redis = FakeRedis()
@@ -1289,15 +1310,13 @@ def test_live_metadata_and_vote_ws_broadcast():
             else:
                 raise AssertionError("Le verrouillage après vote +1 plafonné à 5 doit bloquer -1.")
 
-            # Voting with an outdated track_id must return 409 without recording on current track
+            # Vote persists across track changes (10-min TTL) even if track_id changes
             rel_redis.store["current_track_id"] = "99"
-            try:
-                await votes.submit_vote(VoteInput(energie=4, tags=[], track_id=42), req_up, Response(), rel_redis)
-            except Exception as exc:
-                assert getattr(exc, "status_code", None) == 409
-                assert "vote:99:r-up" not in rel_redis.store
-            else:
-                raise AssertionError("Un vote envoyé pour une ancienne piste doit être refusé en 409.")
+            persisted = await votes.submit_vote(
+                VoteInput(energie=None, tags=["house"], track_id=42), req_up, Response(), rel_redis
+            )
+            assert persisted.track_id == 99
+            assert persisted.total_votes == 2
 
             # Rate-limit is isolated per session on shared IP
             ip_hash = votes._hash_ip_daily("127.0.0.1")
@@ -1311,7 +1330,7 @@ def test_live_metadata_and_vote_ws_broadcast():
 
             other_same_ip = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), cookies={"radio_sid": "other-session"})
             ok_other = await votes.submit_vote(VoteInput(energie=None, tags=["jazz"], track_id=99), other_same_ip, Response(), rel_redis)
-            assert ok_other.total_votes == 1
+            assert ok_other.total_votes == 3
 
             # Créneau UTC conversion and overlap guard
             from datetime import timezone

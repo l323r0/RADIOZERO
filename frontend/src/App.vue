@@ -54,9 +54,10 @@
           PROPOSE PAR {{ contributorLabel }}
         </p>
 
-        <p v-if="totalVotes > 0" class="projection stage-projection">
-          {{ stageProjectionSummary }}
-        </p>
+        <div v-if="arcTrajectoryLine || publicVoteLine" class="projection stage-projection">
+          <p v-if="arcTrajectoryLine" class="projection-line">{{ arcTrajectoryLine }}</p>
+          <p v-if="publicVoteLine" class="projection-line">{{ publicVoteLine }}</p>
+        </div>
 
         <button
           class="play-btn"
@@ -250,6 +251,9 @@ const contributorLabel = computed(() => {
 });
 
 const projectionTags = ref([]);
+const arcTags = ref([]);
+const audienceTags = ref([]);
+const audienceEnergyDelta = ref(null);
 
 const displayedInfluenceTags = computed(() => {
   if (showAllTags.value) return canonicalTags;
@@ -262,7 +266,8 @@ const displayedInfluenceTags = computed(() => {
   };
   for (const tag of visibleTags.value) addUnique(tag);
   for (const tag of selectedTags.value) addUnique(tag);
-  for (const tag of projectionTags.value) addUnique(tag);
+  for (const tag of audienceTags.value) addUnique(tag);
+  for (const tag of arcTags.value) addUnique(tag);
   for (const tag of canonicalTags) {
     if (prioritized.length >= 8) break;
     addUnique(tag);
@@ -270,13 +275,24 @@ const displayedInfluenceTags = computed(() => {
   return prioritized;
 });
 
-const stageProjectionSummary = computed(() => {
-  const tags = projectionTags.value.length
-    ? projectionTags.value.join(" · ")
-    : visibleTags.value.join(" · ") || "DERIVE LIBRE";
+const arcTrajectoryLine = computed(() => {
+  const tags = arcTags.value.length ? arcTags.value : projectionTags.value;
+  if (!tags.length) return "";
+  return `TRAJECTOIRE : ${tags.join(" · ")}`;
+});
+
+const publicVoteLine = computed(() => {
   const count = totalVotes.value;
+  if (!count) return "";
   const voteLabel = count > 1 ? `${count} VOTES` : `${count} VOTE`;
-  return `SUITE : ${tags} · ${voteLabel}`;
+  const parts = [...audienceTags.value];
+  if (typeof audienceEnergyDelta.value === "number" && audienceEnergyDelta.value !== 0) {
+    const sign = audienceEnergyDelta.value > 0 ? "+" : "";
+    parts.push(`${sign}${audienceEnergyDelta.value}`);
+  }
+  return parts.length
+    ? `PUBLIC (${voteLabel}) : ${parts.join(" · ")}`
+    : `PUBLIC (${voteLabel})`;
 });
 
 const audioStatusLabel = computed(() => {
@@ -311,6 +327,7 @@ let ws = null;
 let wsReconnectTimer = null;
 let nowPlayingPollTimer = null;
 let voteDebounce = null;
+let voteExpireTimer = null;
 let isUnmounting = false;
 
 function freshStreamUrl() {
@@ -420,6 +437,34 @@ function scheduleVote() {
   voteDebounce = setTimeout(sendVote, 300);
 }
 
+function scheduleVoteExpiration(ttlMs = 600000) {
+  clearTimeout(voteExpireTimer);
+  if (ttlMs <= 0) return;
+  voteExpireTimer = setTimeout(() => {
+    voteEnergy.value = 3;
+    selectedTags.value = [];
+    voteFeedback.value = "";
+  }, ttlMs);
+}
+
+async function fetchMyVote() {
+  try {
+    const res = await fetch(`${apiBase}/votes/me`, { credentials: "include" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.ttl_sec > 0) {
+      voteEnergy.value = data.energie === 2 || data.energie === 4 ? data.energie : 3;
+      selectedTags.value = Array.isArray(data.tags) ? data.tags : [];
+      scheduleVoteExpiration(data.ttl_sec * 1000);
+    } else {
+      voteEnergy.value = 3;
+      selectedTags.value = [];
+    }
+  } catch {
+    // silence
+  }
+}
+
 async function sendVote() {
   const sentEnergy = voteEnergy.value;
   try {
@@ -435,6 +480,7 @@ async function sendVote() {
     });
     if (!res.ok) {
       if (res.status === 409) {
+        fetchMyVote();
         fetchNowPlaying();
       } else if (sentEnergy !== 3) {
         voteEnergy.value = 3;
@@ -442,11 +488,13 @@ async function sendVote() {
       throw new Error(`HTTP ${res.status}`);
     }
     const data = await res.json();
-    if (data.track_id && currentTrack.value?.id && data.track_id !== currentTrack.value.id) {
-      fetchNowPlaying();
-    }
     totalVotes.value = data.total_votes ?? 0;
     voteFeedback.value = "";
+    if (sentEnergy !== 3 || selectedTags.value.length > 0) {
+      scheduleVoteExpiration(600000);
+    } else {
+      clearTimeout(voteExpireTimer);
+    }
   } catch (err) {
     if (!(err instanceof Error && err.message.startsWith("HTTP ")) && sentEnergy !== 3) {
       voteEnergy.value = 3;
@@ -500,15 +548,16 @@ function connectWs() {
 function applyPayload(data) {
   const next = data.current || data.track || null;
   if (next && next.id !== currentTrack.value?.id) {
-    voteEnergy.value = 3;
-    selectedTags.value = [];
-    showAllTags.value = false;
     voteFeedback.value = "";
   }
   if (next) currentTrack.value = next;
   if (data.history || data.previous)
     history.value = data.history || data.previous;
-  if (data.projection_tags) projectionTags.value = data.projection_tags;
+  if (Array.isArray(data.projection_tags)) projectionTags.value = data.projection_tags;
+  if (Array.isArray(data.arc_tags)) arcTags.value = data.arc_tags;
+  if (Array.isArray(data.audience_tags)) audienceTags.value = data.audience_tags;
+  if (data.audience_energy_delta !== undefined)
+    audienceEnergyDelta.value = data.audience_energy_delta;
   if (typeof data.votes_consideres === "number")
     totalVotes.value = data.votes_consideres;
   if (data.creneau_actif?.actif) {
@@ -540,6 +589,7 @@ let pollTicks = 0;
 
 function startRadioLoop() {
   fetchNowPlaying();
+  fetchMyVote();
   connectWs();
   document.addEventListener("visibilitychange", handleVisibilityChange);
   window.addEventListener("online", handleNetworkOnline);
@@ -616,6 +666,7 @@ onBeforeUnmount(() => {
   clearInterval(nowPlayingPollTimer);
   clearTimeout(wsReconnectTimer);
   clearTimeout(voteDebounce);
+  clearTimeout(voteExpireTimer);
   wantsAudioPlayback = false;
   clearStreamReconnect();
   audioEl.value?.pause();
@@ -917,6 +968,12 @@ onBeforeUnmount(() => {
 }
 .stage-projection {
   margin: 0 0 1.25rem;
+}
+.projection-line {
+  margin: 0;
+}
+.projection-line + .projection-line {
+  margin-top: 0.35rem;
 }
 .feedback {
   font-size: clamp(0.96rem, 2vw, 1.08rem);

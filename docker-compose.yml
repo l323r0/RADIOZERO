@@ -203,6 +203,8 @@ services:
     depends_on:
       - backend
       - icecast
+    volumes:
+      - ./.htpasswd:/etc/nginx/.htpasswd:ro
     ports:
       - "${FRONTEND_PORT:-3000}:80"
     networks:

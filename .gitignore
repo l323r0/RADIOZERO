@@ -1,6 +1,7 @@
 # Secrets & Config locale
 .env
 .env.local
+.htpasswd
 *.pem
 *.key
 

@@ -54,7 +54,7 @@
           PROPOSE PAR {{ contributorLabel }}
         </p>
 
-        <div v-if="arcTrajectoryLine || publicVoteLine" class="projection stage-projection">
+        <div v-if="totalVotes > 0 && (arcTrajectoryLine || publicVoteLine)" class="projection stage-projection">
           <p v-if="arcTrajectoryLine" class="projection-line">{{ arcTrajectoryLine }}</p>
           <p v-if="publicVoteLine" class="projection-line">{{ publicVoteLine }}</p>
         </div>

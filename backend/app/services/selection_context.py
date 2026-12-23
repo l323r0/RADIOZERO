@@ -1,7 +1,7 @@
 """Chargement des préférences du public et du créneau pour la sélection Arc."""
 import logging
 from datetime import datetime
-from typing import List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple, Union
 
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -195,7 +195,7 @@ async def _consolidate_current_votes(
     return target_energy, target_tags
 
 
-async def read_current_vote_intent(redis) -> Tuple[Optional[float], Set[str]]:
+async def read_current_vote_intent(redis) -> Tuple[Optional[float], Union[Set[str], Dict[str, float]]]:
     """Lit l'intention de vote courante depuis Redis (votes actifs 10 min, sinon repli par piste) sans écriture SQL."""
     try:
         current_energy_raw = await redis.get("current_track_energie")
@@ -206,12 +206,13 @@ async def read_current_vote_intent(redis) -> Tuple[Optional[float], Set[str]]:
             except (TypeError, ValueError):
                 base_energy = None
 
-        energies, top_tags, _deltas, voter_count = await read_active_votes_from_redis(
+        energies, tag_items, _deltas, voter_count = await read_active_vote_breakdown(
             redis, base_energy=base_energy
         )
         if voter_count > 0:
             target_energy = sum(energies) / len(energies) if energies else None
-            return target_energy, set(top_tags)
+            tag_weights = {item["tag"]: float(item["count"]) for item in tag_items}
+            return target_energy, tag_weights
 
         current_track_id = await redis.get("current_track_id")
         if not current_track_id:
@@ -232,7 +233,7 @@ async def get_selection_context(
     session: AsyncSession,
     redis,
     now: Optional[datetime] = None,
-) -> Tuple[float, Optional[float], Set[str], Set[str]]:
+) -> Tuple[float, Optional[float], Union[Set[str], Dict[str, float]], Set[str]]:
     """Retourne (alpha, énergie public, tags public, tags créneau)."""
     now = now or datetime.utcnow()
     target_energy, target_tags = await read_current_vote_intent(redis)

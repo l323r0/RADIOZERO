@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import math
 import random
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from typing import Dict, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
 from app.services.match_matrix import MatchMatrix, match_matrix as default_matrix
 
@@ -100,9 +100,17 @@ def _is_eligible(
     return True
 
 
+def _tag_keys(tags: Optional[Union[Set[str], Mapping[str, float]]]) -> Set[str]:
+    if not tags:
+        return set()
+    if isinstance(tags, Mapping):
+        return {str(k).strip().lower() for k, v in tags.items() if str(k).strip() and float(v) > 0}
+    return {str(t).strip().lower() for t in tags if str(t).strip()}
+
+
 def _branch_score_multiplier(
     branch: Sequence[object],
-    exempt_tags: Optional[Set[str]] = None,
+    exempt_tags: Optional[Union[Set[str], Mapping[str, float]]] = None,
 ) -> float:
     multiplier = 1.0
     styles = {str(getattr(t, "style", "") or "").strip().lower() for t in branch if getattr(t, "style", None)}
@@ -114,11 +122,7 @@ def _branch_score_multiplier(
     if any((getattr(t, "play_count", 0) or 0) <= 2 for t in branch):
         multiplier += BONUS_NOUVEAUTE
 
-    active_tags = {
-        str(tag).strip().lower()
-        for tag in (exempt_tags or set())
-        if str(tag).strip()
-    }
+    active_tags = _tag_keys(exempt_tags)
     tag_track_counts: Dict[str, int] = {}
     for track in branch:
         for tag in _parse_tags(track) - active_tags:
@@ -132,7 +136,7 @@ def _branch_score_multiplier(
 def _intent_score(
     candidate: object,
     target_energy: Optional[float] = None,
-    target_tags: Optional[Set[str]] = None,
+    target_tags: Optional[Union[Set[str], Mapping[str, float]]] = None,
 ) -> float:
     """Proximité entre un candidat et l'intention (dérive / votes / créneau)."""
     parts: List[float] = []
@@ -141,11 +145,22 @@ def _intent_score(
         parts.append(max(0.0, 1.0 - abs(cand_e - float(target_energy)) / 4.0))
     if target_tags:
         cand_tags = _parse_tags(candidate)
-        if cand_tags:
-            overlap = len(cand_tags & target_tags) / max(1, len(target_tags))
-            parts.append(min(1.0, overlap))
+        if isinstance(target_tags, Mapping):
+            weights = {
+                str(k).strip().lower(): max(0.0, float(v))
+                for k, v in target_tags.items()
+                if str(k).strip() and float(v) > 0
+            }
+            total_w = sum(weights.values())
+            if total_w > 0:
+                matched_w = sum(w for t, w in weights.items() if t in cand_tags)
+                parts.append(min(1.0, matched_w / total_w))
         else:
-            parts.append(0.0)
+            if cand_tags:
+                overlap = len(cand_tags & target_tags) / max(1, len(target_tags))
+                parts.append(min(1.0, overlap))
+            else:
+                parts.append(0.0)
     return sum(parts) / len(parts) if parts else 0.5
 
 
@@ -153,7 +168,7 @@ def _blended_intent_score(
     candidate: object,
     alpha: float,
     target_energy: Optional[float],
-    target_tags: Optional[Set[str]],
+    target_tags: Optional[Union[Set[str], Mapping[str, float]]],
     slot_tags: Optional[Set[str]],
 ) -> float:
     audience_score = _intent_score(candidate, target_energy, target_tags)
@@ -181,7 +196,7 @@ def algo_prochain_son(
     recent_artists: Optional[Dict[str, int]] = None,
     alpha: float = ALPHA_DERIVE,
     target_energy: Optional[float] = None,
-    target_tags: Optional[Set[str]] = None,
+    target_tags: Optional[Union[Set[str], Mapping[str, float]]] = None,
     slot_tags: Optional[Set[str]] = None,
     matrix: Optional[MatchMatrix] = None,
     recent_artists_short: Optional[Dict[str, int]] = None,
@@ -258,7 +273,7 @@ def algo_prochain_son(
                 if prev_track is not None:
                     prev_id = int(getattr(prev_track, "id"))
                     step_pool.sort(key=lambda c: mm.get(prev_id, int(getattr(c, "id"))), reverse=True)
-                wanted_tags = set(target_tags or ()) | (set(slot_tags or ()) if alpha > 0.0 else set())
+                wanted_tags = _tag_keys(target_tags) | (set(slot_tags or ()) if alpha > 0.0 else set())
                 if wanted_tags and len(step_pool) > TOP_K:
                     top_match = step_pool[:TOP_K]
                     top_ids = {int(getattr(c, "id")) for c in top_match}

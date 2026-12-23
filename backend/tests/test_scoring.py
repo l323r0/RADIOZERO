@@ -899,6 +899,14 @@ def test_votes_and_creneau_feed_selection_intent():
         )
         assert any(tr.id == 999 for tr in rare_res.trajectoire)
 
+        # Weighted target_tags: disco x3 outweighs funk x1
+        from app.services.arc_engine import _intent_score
+
+        disco_track = SimpleNamespace(energie=3, tags="disco")
+        funk_track = SimpleNamespace(energie=3, tags="funk")
+        assert _intent_score(disco_track, target_tags={"disco": 3.0, "funk": 1.0}) == 0.75
+        assert _intent_score(funk_track, target_tags={"disco": 3.0, "funk": 1.0}) == 0.25
+
     asyncio.run(verify())
     print("SUCCESS: Les votes et le focus du créneau alimentent le score Arc.")
 

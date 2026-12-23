@@ -8,7 +8,7 @@ Implémente la sélection stochastique / déterministe basée sur :
 import os
 from datetime import datetime, timedelta
 import logging
-from typing import Optional, Set, Tuple
+from typing import Dict, Optional, Set, Tuple, Union
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
@@ -244,7 +244,7 @@ async def select_next_track_arc(
     session: AsyncSession,
     alpha: float = 0.0,
     target_energy: Optional[float] = None,
-    target_tags: Optional[Set[str]] = None,
+    target_tags: Optional[Union[Set[str], Dict[str, float]]] = None,
     slot_tags: Optional[Set[str]] = None,
     exclude_track_ids: Optional[Set[int]] = None,
 ) -> Optional[Tuple[Track, object]]:

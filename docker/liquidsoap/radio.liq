@@ -29,6 +29,7 @@ if frequency_transitions_setting != "true" and frequency_transitions_setting != 
   error.raise(error.register("radio_config"), "FREQUENCY_TRANSITIONS doit valoir true ou false.")
 end
 transition_mode = if frequency_transitions_setting == "true" then "auto" else "volume" end
+started_notify_delay = max(0., min(10., string.to_float(default=0., environment.get(default="0.0", "STARTED_NOTIFY_DELAY_SEC"))))
 crossfade_gate = radio_crossfade_gate()
 
 icecast_host = environment.get(default="icecast", "ICECAST_HOST")
@@ -132,7 +133,7 @@ def notify_track_started(m) =
   path = m["filename"]
   if path != "" then
     started_at = time()
-    thread.run(fun () -> begin
+    thread.run(delay=started_notify_delay, fun () -> begin
       first_status = post_track_started(path, started_at)
       second_status =
         if first_status == 0 or first_status >= 500 then

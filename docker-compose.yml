@@ -155,6 +155,7 @@ services:
       LIQUIDSOAP_HARBOR_PORT: 8005
       ADAPTIVE_CROSSFADE: ${ADAPTIVE_CROSSFADE:-true}
       FREQUENCY_TRANSITIONS: ${FREQUENCY_TRANSITIONS:-true}
+      STARTED_NOTIFY_DELAY_SEC: ${STARTED_NOTIFY_DELAY_SEC:-2.0}
     volumes:
       - ./docker/liquidsoap:/etc/liquidsoap:ro
       - ${MEDIA_HOST_PATH:-./media}:/media:ro

@@ -346,6 +346,10 @@ class AdaptiveCrossfadeTests(unittest.TestCase):
         self.assertGreater(_level(b_loud, 7.6, 880), 0.3)
         self.assertIn("out=1.2s in=2.5s", self.log)
         self.assertIn("out=2.5s in=0.9s", self.log)
+        asym_b_starts = _starts(self.log, "asym_b_loud")
+        self.assertAlmostEqual(
+            float(asym_b_starts[1][1]) - float(asym_b_starts[0][1]), 7.1, delta=0.2
+        )
 
     def test_genre_tags_select_volume_or_bass_swap(self):
         # Loud acoustic/jazz tracks keep pure volume (equal to filter_short_volume)

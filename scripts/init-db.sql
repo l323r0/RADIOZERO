@@ -164,7 +164,8 @@ INSERT INTO tags_ref (tag, category) VALUES
 ('typebeat',      'default'),
 ('acoustic',      'default'),
 ('drumless',      'default'),
-('fouronthefloor','default')
+('fouronthefloor','default'),
+('dub',           'default')
 ON CONFLICT (tag) DO NOTHING;
 
 -- =============================================================================

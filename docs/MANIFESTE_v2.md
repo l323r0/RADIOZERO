@@ -27,7 +27,7 @@ _« La radio influencée par celles et ceux qui l'écoutent. »_
 ### Liste brute des `Tags` (`tags_ref`)
 
 > Liste unique plate (aucune sous-catégorie) :
-> `afro`, `jazz`, `fusion`, `rock`, `freestyle`, `rap`, `G-funk`, `hyperpop`, `reggae`, `funk`, `disco`, `pop`, `dnb`, `breakbeat`, `house`, `techno`, `sample`, `typebeat`, `Acoustic`, `drumless`, `fouronthefloor`
+> `afro`, `jazz`, `fusion`, `rock`, `freestyle`, `rap`, `G-funk`, `hyperpop`, `reggae`, `funk`, `disco`, `pop`, `dnb`, `breakbeat`, `house`, `techno`, `sample`, `typebeat`, `Acoustic`, `drumless`, `fouronthefloor`, `dub`
 
 ---
 

@@ -27,6 +27,7 @@ CANONICAL_TAGS: List[str] = [
     "acoustic",
     "drumless",
     "fouronthefloor",
+    "dub",
 ]
 
 ALL_ALLOWED_TAGS: Set[str] = {tag.strip().lower() for tag in CANONICAL_TAGS}

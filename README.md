@@ -55,7 +55,7 @@ python ingestion/ingest.py --mode musique    # -18 LUFS / -1.5 dBTP, Essentia
 python ingestion/ingest.py --mode jingle
 python ingestion/ingest.py --mode fx
 ```
-21 tags : `afro`, `jazz`, `fusion`, `rock`, `freestyle`, `rap`, `g-funk`, `hyperpop`, `reggae`, `funk`, `disco`, `pop`, `dnb`, `breakbeat`, `house`, `techno`, `sample`, `typebeat`, `acoustic`, `drumless`, `fouronthefloor`.
+22 tags : `afro`, `jazz`, `fusion`, `rock`, `freestyle`, `rap`, `g-funk`, `hyperpop`, `reggae`, `funk`, `disco`, `pop`, `dnb`, `breakbeat`, `house`, `techno`, `sample`, `typebeat`, `acoustic`, `drumless`, `fouronthefloor`, `dub`.
 
 ## Tests & Stats
 

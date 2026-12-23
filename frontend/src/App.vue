@@ -230,6 +230,7 @@ const canonicalTags = [
   "acoustic",
   "drumless",
   "fouronthefloor",
+  "dub",
 ];
 
 const visibleTags = computed(() => {

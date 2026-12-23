@@ -68,8 +68,8 @@ _« La radio influencée par celles et ceux qui l'écoutent. »_
 
 - **Identification anonyme** : cookie de session `HttpOnly` signé (`UUID` aléatoire, sans nom ni email).
 - **Anti-DDoS / Spam** : limitation en RAM/Redis sur empreinte IP hashée (sel rotatif quotidien, non-traçable) + _debouncing_ strict sur les curseurs front-end.
-- **Règle de vote** : `1 vote modifiable par morceau en cours`, **réinitialisé au début de chaque nouveau morceau** (disponible uniquement sur le site web, non supporté sur YouTube).
-- **Traitement algorithmique** : ingestion temps réel dans Redis, pris en compte lors du tirage `T-30s` (cf. `ALGORITHMES.md`).
+- **Règle de vote** : `1 vote d'énergie (-1 ou +1, relatif au titre actif) + tags illimités modifiables`, **actifs pendant 10 minutes (`600 s`) par session** (indépendants du changement de morceau, réinitialisés automatiquement à expiration).
+- **Traitement algorithmique** : ingestion temps réel dans Redis, pris en compte lors du tirage `/next` (cf. `ALGORITHMES_v2.md`).
 
 ### B. Contributeur·ices (Créneau, Proposition, Jingle) → Lien Secret Unique (`Capability URL`)
 
@@ -80,7 +80,7 @@ _« La radio influencée par celles et ceux qui l'écoutent. »_
 ### C. Maître (Back-office & Console Live)
 
 - Ingestion manuelle exclusive, validation DA.
-- **Skip** (`T-0` avec tentative de FX disponible) et déclenchement manuel de jingles (déclenchement manuel des FX désactivé en bêta).
+- **Skip** (`T-0` avec tentative de FX disponible) ; déclenchements manuels de FX/jingles désactivés en bêta.
 
 ---
 
@@ -115,8 +115,8 @@ _« La radio influencée par celles et ceux qui l'écoutent. »_
 ### Modes d'Affichage
 
 - **Esthétique (Style Suisse / International Typographic Style)** : palette stricte à 3 couleurs optimisée 2700 K (`#000000` fond noir, `#F4E4C1` blanc chaud, `#E02418` rouge signal), fontes systèmes sans chargement réseau, angles droits sans arrondi et zéro emoji (`SKIP`, `LECTURE`, `PAUSE / EN DIRECT`).
-- **MODE FULL** : interface complète alignée à gauche sur grille orthogonale (barre haute avec `ECO`, `SKIP` sans message parasite d'attente, `MENU` ; bandeau `Créneau dédié` si actif ; zone centrale `clamp()` ; 3 tags max ; crédit `"PROPOSE PAR (Nom)"` sans mention `"Choisi pour"` ; trajectoire estimée affichée sur la scène principale **uniquement si au moins un vote est en cours** ; drawers `HISTORIQUE` et `INFLUENCER`).
-  - **Drawer `INFLUENCER`** : potard énergie + nuage de tags cliquable + **Projection vivante** (_« Trajectoire estimée : tag1, tag2, tag3… — votez pour la dévier · X vote(s) considéré(s) »_) + **Feedback d'impact** (notification de prise en compte du vote) + compte à rebours du prochain tirage (`T-30s`).
+- **MODE FULL** : interface complète alignée à gauche sur grille orthogonale (barre haute avec `ECO`, `SKIP`, `MENU` ; bandeau `Créneau dédié` si actif ; zone centrale `clamp()` ; 3 tags en ligne typographique ; crédit `"PROPOSE PAR (Nom)"` uniquement si contributeur distinct ; **`TRAJECTOIRE : …`** issue d'Arc `X=3` et **`VOTE : tag xN · +1 xN`** si des votes sont actifs ; drawers `HISTORIQUE` et `INFLUENCER`).
+  - **Drawer `INFLUENCER`** : contrôle minimaliste **Énergie (`-1` / `+1`, verrouillé 10 min)** + **tags illimités modifiables** (8 prioritaires par défaut + `+ TOUS LES TAGS`, expiration 10 min).
 - **MODE ECO** : mode minimal sans drawers ni effets lourds (switch `ECO` en haut à droite).
 
 ```text
@@ -126,12 +126,13 @@ MODE FULL                                       MODE ECO
 |-----------------------------------------|     |-----------------------------------------|
 | TITRE DU MORCEAU                        |     | TITRE DU MORCEAU                        |
 | Nom de l'artiste                        |     | Nom de l'artiste                        |
-| [TAG 1] [TAG 2] [TAG 3]                 |     | [TAG 1] [TAG 2] [TAG 3]                 |
-| PROPOSE PAR (NOM)                       |     | PROPOSE PAR (NOM)                       |
-| | Trajectoire estimée... (si vote > 0)  |     |                                         |
+| TAG 1 · TAG 2 · TAG 3                   |     | TAG 1 · TAG 2 · TAG 3                   |
+| PROPOSE PAR (NOM) (si contributeur)     |     | PROPOSE PAR (NOM) (si contributeur)     |
+| | TRAJECTOIRE : tag1 · tag2 · tag3      |     | | TRAJECTOIRE : tag1 · tag2 · tag3      |
+| | VOTE : disco x3 · funk · +1           |     | | VOTE : disco x3 · funk · +1           |
 | [ LECTURE ]                             |     | [ LECTURE ]                             |
 |-----------------------------------------|     |-----------------------------------------|
-| HISTORIQUE       | INFLUENCER · 0:30    |     | RADIO INFLUENCEE PAR SON PUBLIC         |
+| HISTORIQUE       | INFLUENCER           |     |                                         |
 +-----------------------------------------+     +-----------------------------------------+
 ```
 
@@ -161,5 +162,5 @@ Connexion du flux audio reçu à la **Web Audio API** + shaders **WebGL** (et re
 | Phase          | Infrastructure                                                                 | Accès & Réseau                                                |
 | :------------- | :----------------------------------------------------------------------------- | :------------------------------------------------------------ |
 | **Bêta**       | `Raspberry Pi` dédiée (1 seul auditeur : Maître)                               | VPN privé (`Tailscale`)                                       |
-| **Bêta 2.0**   | Raspberry Pi → puis migration Dell OptiPlex 7060 Micro (fin Bêta 2.0 / Lot 10) | Multi-accès privé communautaire via VPN (`Tailscale`)         |
+| **Bêta 2.0**   | Raspberry Pi → puis migration Dell OptiPlex 7060 Micro (fin Bêta 2.0 / Lot 10) | `Tailscale Funnel` (HTTPS port `3000` same-origin, porte mot de passe) |
 | **Production** | `Dell OptiPlex 7060 Micro` (cible) **ou** `VPS Linux (4 vCores)`               | Accès public via `Cloudflare Tunnel` (gratuit) + YouTube Live |

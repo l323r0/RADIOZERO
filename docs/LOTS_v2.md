@@ -40,7 +40,7 @@ LOTS   :  L1(✔) ─► L2(✔) ─► L3(◐) ─► L4(◐) ─► L5(✔) �
 - **Acquis** :
   - `backend/app/services/arc_engine.py` : `algo_prochain_son` (`Beam Search X=3`, `W=8`, `TOP_K=40`, asymétrie `65/35 → 50/50 → 35/65`, repli 3 niveaux, Softmax Top-3, mode Dérive `alpha=0`); ajustements culturels, nouveauté et fatigue des tags appliqués comme multiplicateur du score.
   - `backend/app/services/scoring.py` : intégration d'Arc, contrôle JIT limité à `B1`, recalcul après disqualification d'un fichier manquant; les préférences votes/créneau alimentent l'intention.
-  - `backend/app/api/v1/liquidsoap.py` : `/next` réserve le titre jusqu'à `/started`; `/started` déduplique l'historique, libère sa réservation et protège la piste active contre les notifications retardées.
+  - `backend/app/api/v1/liquidsoap.py` : `/next` exclut le dernier titre renvoyé (`last_returned_track_id`), transmet les métadonnées + `liq_cue_out` via `annotate:`, et écrit `next_projection_tags` sur `[B1, B2, B3]` sans écriture SQL nominale ; `/started` déduplique l'historique, publie `current_track_energie` et protège la piste active.
 - **Reste** : déploiement **Raspberry Pi (ARM64)** + Tailscale et écoute continue `> 2h` sur catalogue réel.
 
 ### Lot 5 · Console Maître Minimale & `on_master_skip()` — `✔`
@@ -56,8 +56,8 @@ LOTS   :  L1(✔) ─► L2(✔) ─► L3(◐) ─► L4(◐) ─► L5(✔) �
 - **Acquis** :
   - `backend/app/services/transitions.py` : fonctions historiques de planification de transition et de jingle, non utilisées pour déclencher des FX en programmation normale.
   - `backend/app/api/v1/liquidsoap.py` : réserve le prochain titre sans mettre de FX en file.
-  - `docker/liquidsoap/radio.liq` : accepte un FX uniquement dans la commande de skip et le lit comme clip autonome.
-  - `docker/liquidsoap/adaptive_crossfade.liq` : fondu dont la durée (`1 s` à `2,5 s`) et le type (`volume` si bordure calme/non fiable, `low_high` passe-bas A / passe-haut B si `>= -20 dB`) sont calculés automatiquement entre morceaux.
+  - `docker/liquidsoap/radio.liq` : accepte un FX uniquement dans la commande de skip, isole `emergency.mp3` derrière `emergency_gate` (> 4 s / panne API), encode en Opus `complexity=6` et cale `/started` (`STARTED_NOTIFY_DELAY_SEC=2.0`).
+  - `docker/liquidsoap/adaptive_crossfade.liq` : transitions DJ adaptatives (`0.8–2.5 s`), Bass Swap `320 Hz`, fondus asymétriques, règles `intro_calme`, `anti_galop` (+ écho), `mix_dj` (BPM/Camelot) et genre (`acoustique` / `club`).
 - **Reste** : pré-rendu FFmpeg `T-15s` et Watchdog `T-5s` de `render_worker.py` non intégrés ; le bêta joue le clip FX source dans sa durée native comme pont entre deux titres.
 
 ---
@@ -67,19 +67,19 @@ LOTS   :  L1(✔) ─► L2(✔) ─► L3(◐) ─► L4(◐) ─► L5(✔) �
 ### Lot 7 · Boucle Démocratique & Sécurité Votes (Zéro Compte) — `✔`
 
 - **Acquis** :
-  - `backend/app/api/v1/votes.py` & `backend/app/schemas/vote.py` : cookie `HttpOnly` (`radio_sid`), rate-limiting Redis sur hash IP quotidien, vote d'énergie verrouillé à un seul ajustement `-1` ou `+1` par morceau (`HTTP 409` en cas de modification), tags illimités par vote, `calc_dissensus` stocké en Redis.
-- **Validation** : `smoke_test.py` 140/140 ✔ ; reste à enrichir `WS /ws` avec la projection complète `B1/B2/B3` et `dette_minorites`.
+  - `backend/app/api/v1/votes.py` & `backend/app/schemas/vote.py` : cookie `HttpOnly` (`radio_sid`), rate-limiting par session (`30/min`) + plafond IP (`300/min`), vote énergie `-1`/`+1` relatif au titre actif (verrouillé 10 min) + tags illimités modifiables (TTL 10 min / `600 s`, aligné sur les modifications de tags), `GET /votes/me` et `DELETE /votes/me`, diffusion `TRAJECTOIRE` + `VOTE : tag xN` sur `/ws`.
+- **Validation** : `test_scoring.py` + `smoke_test.py` ✔ ; `WS /ws` diffuse `votes_consideres`, `arc_tags`, `audience_tag_counts`, `energy_up_count`/`energy_down_count`.
 
-### Lot 8 · Interface Web `MODE FULL` & `MODE ECO` — `◐`
+### Lot 8 · Interface Web `MODE FULL` & `MODE ECO` — `✔`
 
 - **Acquis** :
-  - `frontend/src/App.vue`, `frontend/index.html`, `frontend/src/components/AdminConsole.vue` : rework style suisse minimaliste 3 couleurs (`#000000` noir, `#F4E4C1` blanc chaud 2700 K, `#E02418` rouge), fontes systèmes, angles droits et zéro emoji ; `MODE FULL` + switch `ECO`, mise en page responsive mobile/desktop (`100dvh`, polices agrandies dans `HISTORIQUE` et `INFLUENCER`), `SKIP` épuré, crédit `PROPOSE PAR` sans `Choisi pour`, trajectoire estimée affichée sur la scène principale uniquement si un vote est en cours (avec accord du pluriel), stepper énergie `-1`/`+1` verrouillé en rouge après vote, sélection de tags illimitée, reconnexion WebSocket/audio renforcée.
-- **Reste** : ouvrir l'accès aux **5 profils de confiance** sur Tailscale.
+  - `frontend/src/App.vue`, `frontend/index.html`, `frontend/nginx.conf` : style suisse minimaliste 3 couleurs (`#000000`, `#F4E4C1`, `#E02418`), responsive mobile/desktop (`100dvh`), `MODE FULL` + `ECO`, porte mot de passe unique (`BETA_ACCESS_PASSWORD` + `?k=`), proxy Nginx same-origin (`/api`, `/ws`, `/live.opus`) + cache `no-cache`, `TRAJECTOIRE` + `VOTE : tag xN`, `INFLUENCER` épuré (énergie `-1`/`+1` + 8 tags prioritaires / `+ TOUS LES TAGS`), reconnexion WebSocket/audio renforcée et polling 30 s.
+- **Validation** : déployé en Bêta 2.0 via `tailscale funnel --bg 3000`.
 
 ### Lot 9 · Créneaux Dédiés & Boîte à Propositions (`Capability URL`) — `◐`
 
 - **Acquis** :
-  - `backend/app/api/v1/creneaux.py` : `POST /creneaux` (`2h max`, contrôle stock compatible, token secret), `POST /{token}/checkin` (`T-60 → T-0` + `calc_alpha` proportionnel + `RAMPE_SORTIE_SEC`), `DELETE /{token}`, `GET /active`.
+  - `backend/app/api/v1/creneaux.py` : `POST /creneaux` (`2h max`, conversion UTC réelle, garde anti-chevauchement `HTTP 409`, contrôle stock compatible, token secret), `POST /{token}/checkin` (`T-60 → T-0` + `calc_alpha` proportionnel + `RAMPE_SORTIE_SEC`), `DELETE /{token}`, `GET /active`.
 - **Reste** : UI de réservation / check-in, mémo vocal d'intro, et boîte à propositions en ligne.
 
 ### Lot 10 · Migration Infrastructure `Dell OptiPlex 7060 Micro` — `○`

@@ -158,6 +158,7 @@ async def submit_vote(
     choice_key = f"active_vote_choice:{session_id}"
     tags_key = f"active_vote_tags:{session_id}"
 
+    tags: Optional[List[str]] = getattr(vote_data, "tags", None)
     existing_choice_raw = await redis.get(choice_key)
     if vote_data.energie is not None:
         if existing_choice_raw is not None:
@@ -169,9 +170,10 @@ async def submit_vote(
                 )
         # 1 vote d'énergie (-1 ou +1) actif 10 minutes (TTL 600s)
         await redis.set(choice_key, vote_data.energie, ex=VOTE_TTL_SEC)
+    elif existing_choice_raw is not None and tags is not None:
+        await redis.expire(choice_key, VOTE_TTL_SEC)
 
     # Tags modifiables librement, actifs 10 minutes (TTL 600s)
-    tags: Optional[List[str]] = getattr(vote_data, "tags", None)
     clean_tags = ""
     if tags is not None:
         clean_tags = ",".join(sorted({str(t).strip().lower() for t in tags if str(t).strip()}))

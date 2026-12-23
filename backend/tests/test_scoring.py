@@ -1192,7 +1192,9 @@ def test_live_metadata_and_vote_ws_broadcast():
             self.store[k] = int(self.store.get(k, 0)) + 1
             return self.store[k]
 
-        async def expire(self, k, _t):
+        async def expire(self, k, t):
+            self.expired_calls = getattr(self, "expired_calls", [])
+            self.expired_calls.append((k, t))
             return True
 
         async def get(self, k):
@@ -1423,6 +1425,22 @@ def test_live_metadata_and_vote_ws_broadcast():
                 duration=200.0,
             )
             assert liquidsoap._format_liquidsoap_uri(short_tail_track) == "/media/music/short_tail.mp3"
+
+            # Arc X=3 projection tags should rank across all [B1, B2, B3] tracks, not just B1
+            b1 = SimpleNamespace(tags="afro, jazz, rock")
+            b2 = SimpleNamespace(tags="disco, funk")
+            b3 = SimpleNamespace(tags="disco, funk, house")
+            assert liquidsoap._compute_arc_projection_tags([b1, b2, b3]) == ["disco", "funk", "afro"]
+
+            # Tag update refreshes active_vote_choice TTL so energy and tags expire together
+            redis.expired_calls = []
+            with patch.object(votes.manager, "broadcast", side_effect=fake_broadcast):
+                await votes.submit_vote(VoteInput(energie=None, tags=["disco"]), req_up, Response(), redis)
+            # No choice for req_up in `redis`, so test with `r-up` in `rel_redis`
+            rel_redis.expired_calls = []
+            with patch.object(votes.manager, "broadcast", side_effect=fake_broadcast):
+                await votes.submit_vote(VoteInput(energie=None, tags=["disco"]), req_up, Response(), rel_redis)
+            assert ("active_vote_choice:r-up", votes.VOTE_TTL_SEC) in rel_redis.expired_calls
 
     asyncio.run(verify())
     print("SUCCESS: /now-playing et /ws exposent votes_consideres, projection_tags et creneau_actif.")

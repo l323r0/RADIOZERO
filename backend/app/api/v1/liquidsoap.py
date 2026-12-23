@@ -30,6 +30,18 @@ CURRENT_TRACK_ENERGY_KEY = "current_track_energie"
 _next_selection_lock = asyncio.Lock()
 
 
+def _compute_arc_projection_tags(tracks) -> list[str]:
+    tag_counts: dict[str, int] = {}
+    for step_track in tracks:
+        seen_in_track = set()
+        for raw_tag in str(getattr(step_track, "tags", "") or "").split(","):
+            normalized = raw_tag.strip().lower()
+            if normalized and normalized not in seen_in_track:
+                seen_in_track.add(normalized)
+                tag_counts[normalized] = tag_counts.get(normalized, 0) + 1
+    return sorted(tag_counts, key=lambda tag: (-tag_counts[tag], tag))[:3]
+
+
 def _escape_annotate_value(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ").replace("\r", " ")
 
@@ -130,18 +142,9 @@ async def get_next_track(
             str(selected_track.id),
             ex=LAST_RETURNED_TRACK_TTL_SEC,
         )
-        projected_tags = []
-        seen_tags = set()
-        for step_track in getattr(arc_res, "trajectoire", None) or [selected_track]:
-            for raw_tag in str(getattr(step_track, "tags", "") or "").split(","):
-                normalized = raw_tag.strip().lower()
-                if normalized and normalized not in seen_tags:
-                    seen_tags.add(normalized)
-                    projected_tags.append(normalized)
-                if len(projected_tags) >= 3:
-                    break
-            if len(projected_tags) >= 3:
-                break
+        projected_tags = _compute_arc_projection_tags(
+            getattr(arc_res, "trajectoire", None) or [selected_track]
+        )
         await redis.set(
             NEXT_PROJECTION_TAGS_KEY,
             ",".join(projected_tags),

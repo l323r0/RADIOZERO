@@ -876,6 +876,27 @@ def test_votes_and_creneau_feed_selection_intent():
             other_track, 0.7, 5.0, None, {"rock"}
         ) > _blended_intent_score(audience_favorite, 0.7, 5.0, None, {"rock"})
 
+        # Rare voted tag beyond TOP_K=40 by match score is still preserved for Beam Search
+        class RareMatrix(MatchMatrix):
+            def get(self, a_id, b_id):
+                return 0.55 if b_id == 999 else 0.9
+
+        current = SimpleNamespace(id=1, artiste="Cur", style="Pop", energie=3, bpm=120.0, tags="pop", duration=180.0)
+        pool = [
+            SimpleNamespace(id=100 + i, artiste=f"A{i}", style="Pop", energie=3, bpm=120.0, tags="pop", play_count=5, last_played_date=None)
+            for i in range(55)
+        ]
+        rare_track = SimpleNamespace(id=999, artiste="Rare", style="Reggae", energie=3, bpm=120.0, tags="reggae", play_count=5, last_played_date=None)
+        pool.append(rare_track)
+        rare_res = algo_prochain_son(
+            current_track=current,
+            candidates=pool,
+            now=now,
+            target_tags={"reggae"},
+            matrix=RareMatrix(),
+        )
+        assert any(tr.id == 999 for tr in rare_res.trajectoire)
+
     asyncio.run(verify())
     print("SUCCESS: Les votes et le focus du créneau alimentent le score Arc.")
 

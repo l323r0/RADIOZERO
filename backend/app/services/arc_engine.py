@@ -254,11 +254,28 @@ def algo_prochain_son(
                     next_beam.append((acc_score, path))
                     continue
 
-                # Pré-filtrage TOP_K par score de match
+                # Pré-filtrage TOP_K par score de match, en préservant jusqu'à 10 candidats portant les tags demandés
                 if prev_track is not None:
                     prev_id = int(getattr(prev_track, "id"))
                     step_pool.sort(key=lambda c: mm.get(prev_id, int(getattr(c, "id"))), reverse=True)
-                step_pool = step_pool[:TOP_K]
+                wanted_tags = set(target_tags or ()) | (set(slot_tags or ()) if alpha > 0.0 else set())
+                if wanted_tags and len(step_pool) > TOP_K:
+                    top_match = step_pool[:TOP_K]
+                    top_ids = {int(getattr(c, "id")) for c in top_match}
+                    rare_matches = [
+                        c for c in step_pool[TOP_K:]
+                        if _parse_tags(c) & wanted_tags
+                    ][:10]
+                    if rare_matches:
+                        keep_count = TOP_K - len(rare_matches)
+                        step_pool = [
+                            c for c in top_match[:keep_count]
+                            if int(getattr(c, "id")) not in {int(getattr(r, "id")) for r in rare_matches}
+                        ] + rare_matches
+                    else:
+                        step_pool = top_match
+                else:
+                    step_pool = step_pool[:TOP_K]
 
                 for cand in step_pool:
                     m_score = mm.get(int(getattr(prev_track, "id")), int(getattr(cand, "id"))) if prev_track is not None else 0.5

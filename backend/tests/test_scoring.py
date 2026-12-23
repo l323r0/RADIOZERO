@@ -877,7 +877,7 @@ def test_votes_and_creneau_feed_selection_intent():
         ) > _blended_intent_score(audience_favorite, 0.7, 5.0, None, {"rock"})
 
         # Rare voted tag beyond TOP_K=40 by match score is still preserved for Beam Search
-        class RareMatrix(MatchMatrix):
+        class RareMatrix:
             def get(self, a_id, b_id):
                 return 0.55 if b_id == 999 else 0.9
 

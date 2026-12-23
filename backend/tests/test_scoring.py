@@ -616,6 +616,15 @@ def test_play_history_is_recorded_when_track_starts():
                     del self.values[key]
                     return 1
                 return 0
+            if numkeys == 3:
+                current_key, started_at_key, energy_key = keys
+                track_id, started_at, energy = values
+                current_started_at = int(self.values.get(started_at_key, 0))
+                if int(started_at) >= current_started_at:
+                    self.values[current_key] = track_id
+                    self.values[started_at_key] = started_at
+                    self.values[energy_key] = energy
+                return 1
             current_key, started_at_key = keys
             track_id, started_at = values
             current_started_at = int(self.values.get(started_at_key, 0))
@@ -835,7 +844,7 @@ def test_votes_and_creneau_feed_selection_intent():
             checkin_ok=True,
             checkin_at=now - timedelta(hours=1),
         )
-        session = FakeSession([[history], [slot]])
+        session = FakeSession([[slot]])
 
         alpha, target_energy, target_tags, slot_tags = await get_selection_context(
             session,
@@ -846,8 +855,7 @@ def test_votes_and_creneau_feed_selection_intent():
         assert target_energy == 11 / 3
         assert target_tags == {"house", "disco", "rock"}
         assert slot_tags == {"jazz", "house"}
-        assert history.target_energy == 3.67
-        assert history.total_votes == 3
+        assert history.total_votes == 0
 
         listener_input = VoteInput(energie=4, tags=["house", "disco", "jazz", "funk", "techno"])
         assert listener_input.tags == ["house", "disco", "jazz", "funk", "techno"]
@@ -1235,24 +1243,116 @@ def test_live_metadata_and_vote_ws_broadcast():
             broadcasts.append(payload)
 
         with patch.object(votes.manager, "broadcast", side_effect=fake_broadcast):
+            req_tag_only = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), cookies={"radio_sid": "s0"})
+            tag_only_summary = await votes.submit_vote(
+                VoteInput(energie=None, tags=["jazz"]), req_tag_only, Response(), redis
+            )
+            assert tag_only_summary.target_energy is None
+            assert tag_only_summary.total_votes == 1
+
             req = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), cookies={"radio_sid": "s1"})
             await votes.submit_vote(VoteInput(energie=4, tags=["techno", "house"]), req, Response(), redis)
 
         assert broadcasts[-1] == {
             "event": "votes_updated",
             "track_id": 42,
-            "votes_consideres": 1,
-            "projection_tags": ["house", "techno"],
+            "votes_consideres": 2,
+            "projection_tags": ["house", "jazz", "techno"],
         }
 
         payload = await radio.get_now_playing_data(FakeSession([(track, now)], creneau=creneau), redis)
-        assert payload["votes_consideres"] == 1
-        assert payload["projection_tags"] == ["house", "techno"]
+        assert payload["votes_consideres"] == 2
+        assert payload["projection_tags"] == ["house", "jazz", "techno"]
         assert payload["creneau_actif"] == {
             "actif": True,
             "raison": "Soirée Jazz",
             "focus_tags": ["jazz", "fusion"],
         }
+
+        # Relative energy: -1 (2) on track energie=5 resolves to 4, +1 (4) on energie=5 stays capped at 5
+        rel_redis = FakeRedis()
+        rel_redis.store["current_track_energie"] = "5"
+        with patch.object(votes.manager, "broadcast", side_effect=fake_broadcast):
+            req_down = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), cookies={"radio_sid": "r-down"})
+            res_down = await votes.submit_vote(VoteInput(energie=2, tags=[]), req_down, Response(), rel_redis)
+            assert res_down.target_energy == 4.0
+
+            req_up = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), cookies={"radio_sid": "r-up"})
+            res_up = await votes.submit_vote(VoteInput(energie=4, tags=[]), req_up, Response(), rel_redis)
+            assert res_up.target_energy == 4.5
+
+            # Changing from +1 (4) to -1 (2) must still be blocked with 409 even when capped at 5
+            try:
+                await votes.submit_vote(VoteInput(energie=2, tags=[]), req_up, Response(), rel_redis)
+            except Exception as exc:
+                assert getattr(exc, "status_code", None) == 409
+            else:
+                raise AssertionError("Le verrouillage après vote +1 plafonné à 5 doit bloquer -1.")
+
+            # Voting with an outdated track_id must return 409 without recording on current track
+            rel_redis.store["current_track_id"] = "99"
+            try:
+                await votes.submit_vote(VoteInput(energie=4, tags=[], track_id=42), req_up, Response(), rel_redis)
+            except Exception as exc:
+                assert getattr(exc, "status_code", None) == 409
+                assert "vote:99:r-up" not in rel_redis.store
+            else:
+                raise AssertionError("Un vote envoyé pour une ancienne piste doit être refusé en 409.")
+
+            # Rate-limit is isolated per session on shared IP
+            ip_hash = votes._hash_ip_daily("127.0.0.1")
+            rel_redis.store[f"rate_vote:{ip_hash}:r-up"] = votes.RATE_LIMIT_MAX_PER_MIN
+            try:
+                await votes.submit_vote(VoteInput(energie=None, tags=["jazz"], track_id=99), req_up, Response(), rel_redis)
+            except Exception as exc:
+                assert getattr(exc, "status_code", None) == 429
+            else:
+                raise AssertionError("Une session dépassant RATE_LIMIT_MAX_PER_MIN doit être bloquée en 429.")
+
+            other_same_ip = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), cookies={"radio_sid": "other-session"})
+            ok_other = await votes.submit_vote(VoteInput(energie=None, tags=["jazz"], track_id=99), other_same_ip, Response(), rel_redis)
+            assert ok_other.total_votes == 1
+
+            # Créneau UTC conversion and overlap guard
+            from datetime import timezone
+            from app.api.v1 import creneaux
+
+            paris_tz = timezone(timedelta(hours=2))
+            creneau_payload = creneaux.CreneauCreate(
+                debut=datetime(2026, 7, 1, 20, 0, tzinfo=paris_tz),
+                fin=datetime(2026, 7, 1, 21, 0, tzinfo=paris_tz),
+                pseudo="Test",
+                raison="Test UTC",
+                tags_focus=[],
+            )
+
+            class FakeCreneauSession:
+                def __init__(self, existing=None):
+                    self.existing = existing
+                    self.added = []
+
+                async def execute(self, _stmt):
+                    return SimpleNamespace(scalars=lambda: SimpleNamespace(first=lambda: self.existing))
+
+                def add(self, obj):
+                    self.added.append(obj)
+
+                async def commit(self):
+                    return None
+
+                async def refresh(self, obj):
+                    obj.id = 1
+
+            created = await creneaux.create_creneau(creneau_payload, FakeCreneauSession())
+            assert created["debut"] == "2026-07-01T18:00:00"
+            assert created["fin"] == "2026-07-01T19:00:00"
+
+            try:
+                await creneaux.create_creneau(creneau_payload, FakeCreneauSession(existing=object()))
+            except Exception as exc:
+                assert getattr(exc, "status_code", None) == 409
+            else:
+                raise AssertionError("Un créneau chevauchant doit être rejeté en 409.")
 
     asyncio.run(verify())
     print("SUCCESS: /now-playing et /ws exposent votes_consideres, projection_tags et creneau_actif.")

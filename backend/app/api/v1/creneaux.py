@@ -2,7 +2,7 @@
 API Créneaux Dédiés & Capability URL (Lot 9).
 Source : docs/MANIFESTE.md (§4) & docs/ALGORITHMES.md (§1).
 """
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import secrets
 from typing import List, Optional
 
@@ -36,19 +36,36 @@ class CreneauCreate(BaseModel):
     contact: Optional[str] = None
 
 
+def _to_utc_naive(dt: datetime) -> datetime:
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_creneau(
     payload: CreneauCreate,
     session: AsyncSession = Depends(get_db_session),
 ):
     """Réserve un créneau dédié (2h max, contrôle stock compatible) et génère un Lien Secret."""
-    debut = payload.debut.replace(tzinfo=None)
-    fin = payload.fin.replace(tzinfo=None)
+    debut = _to_utc_naive(payload.debut)
+    fin = _to_utc_naive(payload.fin)
     duree_sec = (fin - debut).total_seconds()
     if duree_sec <= 0 or duree_sec > MAX_DUREE_SEC:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Durée invalide (minimum > 0, maximum 2h).",
+        )
+
+    overlap_res = await session.execute(
+        select(Creneau)
+        .where(Creneau.debut < fin, Creneau.fin > debut)
+        .limit(1)
+    )
+    if overlap_res.scalars().first() is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Un créneau existe déjà sur cette plage horaire.",
         )
 
     tags_norm = {t.strip().lower() for t in payload.tags_focus if t.strip()}

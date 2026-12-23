@@ -291,6 +291,7 @@ async def select_next_track_arc(
 
     winner: Optional[Track] = None
     arc_res = None
+    disqualified = False
     if exclude_track_ids:
         filtered_candidates = [t for t in candidates if t.id not in exclude_track_ids]
         remaining_candidates = filtered_candidates if filtered_candidates else candidates
@@ -310,7 +311,8 @@ async def select_next_track_arc(
             matrix=match_matrix,
         )
         if not arc_res.trajectoire:
-            await session.commit()
+            if disqualified:
+                await session.commit()
             return None
 
         candidate = arc_res.trajectoire[0]
@@ -322,20 +324,17 @@ async def select_next_track_arc(
         candidate.disabled_reason = "file_missing"
         candidate.last_checked_at = now_naive
         session.add(candidate)
+        disqualified = True
         remaining_candidates = [
             track for track in remaining_candidates if track.id != candidate.id
         ]
 
     if winner is None or arc_res is None:
-        await session.commit()
+        if disqualified:
+            await session.commit()
         return None
 
-    winner.last_checked_at = now_naive
-    if winner.disabled_reason == "file_missing":
-        winner.disabled_reason = None
-
-    session.add(winner)
-    await session.commit()
-    await session.refresh(winner)
+    if disqualified:
+        await session.commit()
 
     return winner, arc_res

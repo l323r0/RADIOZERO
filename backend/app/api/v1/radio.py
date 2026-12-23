@@ -8,7 +8,11 @@ import redis.asyncio as aioredis
 
 from app.core.database import get_db_session, get_redis
 from app.models.track import PlayHistory, Track
-from app.services.selection_context import calc_alpha, get_active_creneau
+from app.services.selection_context import (
+    calc_alpha,
+    get_active_creneau,
+    read_track_votes_from_redis,
+)
 
 router = APIRouter(tags=["Radio"])
 
@@ -50,27 +54,9 @@ async def _load_live_metadata(
     if redis is not None:
         if track_id is not None:
             try:
-                voter_ids = await redis.smembers(f"track_votes:{track_id}")
-                if voter_ids:
-                    pipe = redis.pipeline()
-                    for sid in voter_ids:
-                        pipe.get(f"vote:{track_id}:{sid}")
-                        pipe.get(f"vote_tags:{track_id}:{sid}")
-                    values = await pipe.execute()
-                    tag_counts = {}
-                    for index in range(len(voter_ids)):
-                        if values[index * 2] is None:
-                            continue
-                        votes_consideres += 1
-                        raw_tags = values[index * 2 + 1]
-                        for tag in str(raw_tags or "").split(","):
-                            normalized = tag.strip().lower()
-                            if normalized:
-                                tag_counts[normalized] = tag_counts.get(normalized, 0) + 1
-                    if tag_counts:
-                        projection_tags = sorted(
-                            tag_counts, key=lambda tag: (-tag_counts[tag], tag)
-                        )[:3]
+                _energies, projection_tags, votes_consideres = await read_track_votes_from_redis(
+                    redis, track_id
+                )
             except Exception:
                 pass
 

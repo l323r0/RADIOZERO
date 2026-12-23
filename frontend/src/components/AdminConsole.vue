@@ -20,11 +20,6 @@
       <button class="skip-btn" @click="triggerSkip">SKIP IMMEDIAT</button>
     </div>
 
-    <div class="row">
-      <input v-model.number="jingleId" type="number" min="1" placeholder="Jingle ID" />
-      <button @click="triggerJingle">Déclencher Jingle</button>
-    </div>
-
     <p v-if="message" class="msg">{{ message }}</p>
   </section>
 </template>
@@ -35,9 +30,8 @@ import { ref } from 'vue'
 const token = ref(localStorage.getItem('radio_master_token') || '')
 const status = ref(null)
 const message = ref('')
-const jingleId = ref(1)
 
-const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:8080/api/v1'
+const apiBase = import.meta.env.VITE_API_URL || '/api/v1'
 
 function headers() {
   localStorage.setItem('radio_master_token', token.value)
@@ -68,18 +62,6 @@ async function triggerSkip() {
     await loadStatus()
   } catch (err) {
     message.value = `Erreur skip : ${err.message}`
-  }
-}
-
-async function triggerJingle() {
-  message.value = ''
-  try {
-    const res = await fetch(`${apiBase}/master/jingle/${jingleId.value}`, { method: 'POST', headers: headers() })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const data = await res.json()
-    message.value = `Jingle déclenché : ${data.titre}`
-  } catch (err) {
-    message.value = `Erreur jingle : ${err.message}`
   }
 }
 </script>

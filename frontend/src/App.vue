@@ -159,14 +159,11 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import AdminConsole from "./components/AdminConsole.vue";
 
-const apiBase =
-  import.meta.env.VITE_API_URL ||
-  `http://${window.location.hostname}:8080/api/v1`;
+const apiBase = import.meta.env.VITE_API_URL || "/api/v1";
 const wsUrl =
-  import.meta.env.VITE_WS_URL || `ws://${window.location.hostname}:8080/ws`;
-const streamUrl =
-  import.meta.env.VITE_STREAM_URL ||
-  `http://${window.location.hostname}:8000/live.opus`;
+  import.meta.env.VITE_WS_URL ||
+  `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}/ws`;
+const streamUrl = import.meta.env.VITE_STREAM_URL || "/live.opus";
 
 const isAdminRoute = window.location.pathname.startsWith("/admin");
 const isEco = ref(false);
@@ -411,17 +408,23 @@ async function sendVote() {
       credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        energie: sentEnergy,
+        energie: sentEnergy === 3 ? null : sentEnergy,
         tags: selectedTags.value,
+        track_id: currentTrack.value?.id ?? null,
       }),
     });
     if (!res.ok) {
-      if (res.status !== 409 && sentEnergy !== 3) {
+      if (res.status === 409) {
+        fetchNowPlaying();
+      } else if (sentEnergy !== 3) {
         voteEnergy.value = 3;
       }
       throw new Error(`HTTP ${res.status}`);
     }
     const data = await res.json();
+    if (data.track_id && currentTrack.value?.id && data.track_id !== currentTrack.value.id) {
+      fetchNowPlaying();
+    }
     totalVotes.value = data.total_votes ?? 0;
     voteFeedback.value = "";
   } catch (err) {
@@ -514,13 +517,21 @@ function handleNetworkOnline() {
   }
 }
 
+let pollTicks = 0;
+
 onMounted(() => {
   if (isAdminRoute) return;
   fetchNowPlaying();
   connectWs();
   document.addEventListener("visibilitychange", handleVisibilityChange);
   window.addEventListener("online", handleNetworkOnline);
-  nowPlayingPollTimer = setInterval(fetchNowPlaying, 5000);
+  nowPlayingPollTimer = setInterval(() => {
+    pollTicks += 1;
+    if (ws && ws.readyState === WebSocket.OPEN && pollTicks % 6 !== 0) {
+      return;
+    }
+    fetchNowPlaying();
+  }, 5000);
 });
 
 onBeforeUnmount(() => {

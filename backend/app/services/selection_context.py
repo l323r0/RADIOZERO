@@ -1,7 +1,7 @@
 """Chargement des préférences du public et du créneau pour la sélection Arc."""
 import logging
 from datetime import datetime
-from typing import Optional, Set, Tuple
+from typing import List, Optional, Set, Tuple
 
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -48,14 +48,14 @@ async def get_active_creneau(
     return result.scalars().first()
 
 
-async def _consolidate_current_votes(
-    session: AsyncSession,
+async def read_track_votes_from_redis(
     redis,
     track_id: int,
-) -> Tuple[Optional[float], Set[str]]:
+) -> Tuple[List[int], List[str], int]:
+    """Lit les votes énergie et tags d'une piste depuis Redis : (energies, top_tags, voter_count)."""
     voter_ids = await redis.smembers(f"track_votes:{track_id}")
     if not voter_ids:
-        return None, set()
+        return [], [], 0
 
     pipe = redis.pipeline()
     for voter_id in voter_ids:
@@ -63,24 +63,40 @@ async def _consolidate_current_votes(
         pipe.get(f"vote_tags:{track_id}:{voter_id}")
     values = await pipe.execute()
 
-    energies = []
+    energies: List[int] = []
     tag_counts = {}
+    voter_count = 0
     for index in range(len(voter_ids)):
         energy = values[index * 2]
-        if energy is None:
-            continue
-        energies.append(int(energy))
         raw_tags = values[index * 2 + 1]
-        for tag in str(raw_tags or "").split(","):
-            normalized = tag.strip().lower()
-            if normalized:
-                tag_counts[normalized] = tag_counts.get(normalized, 0) + 1
+        has_energy = energy is not None
+        session_tags = [
+            tag.strip().lower()
+            for tag in str(raw_tags or "").split(",")
+            if tag.strip()
+        ]
+        if has_energy:
+            energies.append(int(energy))
+        for tag in session_tags:
+            tag_counts[tag] = tag_counts.get(tag, 0) + 1
+        if has_energy or session_tags:
+            voter_count += 1
 
-    if not energies:
+    top_tags = sorted(tag_counts, key=lambda tag: (-tag_counts[tag], tag))[:3]
+    return energies, top_tags, voter_count
+
+
+async def _consolidate_current_votes(
+    session: AsyncSession,
+    redis,
+    track_id: int,
+) -> Tuple[Optional[float], Set[str]]:
+    energies, top_tags, voter_count = await read_track_votes_from_redis(redis, track_id)
+    if voter_count == 0:
         return None, set()
 
-    target_energy = sum(energies) / len(energies)
-    target_tags = set(sorted(tag_counts, key=lambda tag: (-tag_counts[tag], tag))[:3])
+    target_energy = sum(energies) / len(energies) if energies else None
+    target_tags = set(top_tags)
     history_result = await session.execute(
         select(PlayHistory)
         .where(PlayHistory.track_id == track_id)
@@ -89,11 +105,30 @@ async def _consolidate_current_votes(
     )
     history_entry = history_result.scalars().first()
     if history_entry:
-        history_entry.target_energy = round(target_energy, 2)
-        history_entry.total_votes = len(energies)
+        if target_energy is not None:
+            history_entry.target_energy = round(target_energy, 2)
+        history_entry.total_votes = voter_count
         session.add(history_entry)
 
     return target_energy, target_tags
+
+
+async def read_current_vote_intent(redis) -> Tuple[Optional[float], Set[str]]:
+    """Lit l'intention de vote courante depuis Redis sans écriture SQL."""
+    try:
+        current_track_id = await redis.get("current_track_id")
+        if not current_track_id:
+            return None, set()
+        energies, top_tags, voter_count = await read_track_votes_from_redis(
+            redis, int(current_track_id)
+        )
+        if voter_count == 0:
+            return None, set()
+        target_energy = sum(energies) / len(energies) if energies else None
+        return target_energy, set(top_tags)
+    except Exception as err:
+        logger.warning("[Sélection] Lecture des votes ignorée : %s", err)
+        return None, set()
 
 
 async def get_selection_context(
@@ -103,7 +138,7 @@ async def get_selection_context(
 ) -> Tuple[float, Optional[float], Set[str], Set[str]]:
     """Retourne (alpha, énergie public, tags public, tags créneau)."""
     now = now or datetime.utcnow()
-    target_energy, target_tags = await consolidate_outgoing_votes(session, redis)
+    target_energy, target_tags = await read_current_vote_intent(redis)
     creneau = await get_active_creneau(session, now)
     slot_tags = {
         tag.strip().lower()

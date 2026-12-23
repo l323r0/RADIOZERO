@@ -10,10 +10,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 import redis.asyncio as aioredis
 
-from app.api.v1.websockets import manager
 from app.core.config import settings
 from app.core.database import get_db_session, get_redis
-from app.models.track import FX, Jingle
+from app.models.track import FX
 from app.services.match_matrix import match_matrix
 from app.services.liquidsoap_control import is_fx_file_available, request_liquidsoap_skip
 
@@ -97,14 +96,10 @@ async def trigger_fx(
 async def trigger_jingle(
     jingle_id: int,
     x_api_token: str | None = Header(None),
-    session: AsyncSession = Depends(get_db_session),
 ):
-    """Déclenchement manuel d'un jingle depuis la Console Maître."""
+    """Déclenchement manuel d'un jingle non encore câblé à Liquidsoap (Lot 6)."""
     _verify_master_token(x_api_token)
-    res = await session.execute(select(Jingle).where(Jingle.id == jingle_id))
-    jingle = res.scalars().first()
-    if not jingle:
-        raise HTTPException(status_code=404, detail="Jingle introuvable.")
-
-    await manager.broadcast({"event": "manual_jingle", "jingle_id": jingle.id, "titre": jingle.titre, "path": jingle.path})
-    return {"status": "triggered", "type": "jingle", "id": jingle.id, "titre": jingle.titre, "path": jingle.path}
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail=f"Le déclenchement du jingle {jingle_id} n'est pas encore câblé à Liquidsoap.",
+    )

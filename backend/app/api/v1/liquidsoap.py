@@ -24,6 +24,7 @@ logger = logging.getLogger("radio.api.liquidsoap")
 router = APIRouter(prefix="/liquidsoap", tags=["Liquidsoap"])
 LAST_RETURNED_TRACK_ID_KEY = "last_returned_track_id"
 LAST_RETURNED_TRACK_TTL_SEC = 300
+NEXT_PROJECTION_TAGS_KEY = "next_projection_tags"
 CURRENT_TRACK_STARTED_AT_KEY = "current_track_started_at"
 _next_selection_lock = asyncio.Lock()
 
@@ -94,6 +95,23 @@ async def get_next_track(
         await redis.set(
             LAST_RETURNED_TRACK_ID_KEY,
             str(selected_track.id),
+            ex=LAST_RETURNED_TRACK_TTL_SEC,
+        )
+        projected_tags = []
+        seen_tags = set()
+        for step_track in getattr(arc_res, "trajectoire", None) or [selected_track]:
+            for raw_tag in str(getattr(step_track, "tags", "") or "").split(","):
+                normalized = raw_tag.strip().lower()
+                if normalized and normalized not in seen_tags:
+                    seen_tags.add(normalized)
+                    projected_tags.append(normalized)
+                if len(projected_tags) >= 3:
+                    break
+            if len(projected_tags) >= 3:
+                break
+        await redis.set(
+            NEXT_PROJECTION_TAGS_KEY,
+            ",".join(projected_tags),
             ex=LAST_RETURNED_TRACK_TTL_SEC,
         )
 

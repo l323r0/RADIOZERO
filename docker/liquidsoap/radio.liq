@@ -215,7 +215,7 @@ output.icecast(
     bitrate=128,
     signal="music",
     application="audio",
-    complexity=10
+    complexity=6
   ),
   host=icecast_host,
   port=icecast_port,

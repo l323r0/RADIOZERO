@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import List, Optional
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
@@ -7,6 +8,7 @@ import redis.asyncio as aioredis
 
 from app.core.database import get_db_session, get_redis
 from app.models.track import PlayHistory, Track
+from app.services.selection_context import calc_alpha, get_active_creneau
 
 router = APIRouter(tags=["Radio"])
 
@@ -22,10 +24,91 @@ class NowPlayingTrack(BaseModel):
     played_at: Optional[str] = None
 
 
+class CreneauActifInfo(BaseModel):
+    actif: bool = False
+    raison: str = ""
+    focus_tags: List[str] = []
+
+
 class NowPlayingResponse(BaseModel):
     """État de diffusion : piste en cours et historique des 3 pistes précédentes."""
     current: Optional[NowPlayingTrack] = None
     history: List[NowPlayingTrack] = []
+    votes_consideres: int = 0
+    projection_tags: List[str] = []
+    creneau_actif: Optional[CreneauActifInfo] = None
+
+
+async def _load_live_metadata(
+    session: AsyncSession,
+    redis: Optional[aioredis.Redis],
+    track_id: Optional[int],
+) -> dict:
+    votes_consideres = 0
+    projection_tags: List[str] = []
+
+    if redis is not None:
+        if track_id is not None:
+            try:
+                voter_ids = await redis.smembers(f"track_votes:{track_id}")
+                if voter_ids:
+                    pipe = redis.pipeline()
+                    for sid in voter_ids:
+                        pipe.get(f"vote:{track_id}:{sid}")
+                        pipe.get(f"vote_tags:{track_id}:{sid}")
+                    values = await pipe.execute()
+                    tag_counts = {}
+                    for index in range(len(voter_ids)):
+                        if values[index * 2] is None:
+                            continue
+                        votes_consideres += 1
+                        raw_tags = values[index * 2 + 1]
+                        for tag in str(raw_tags or "").split(","):
+                            normalized = tag.strip().lower()
+                            if normalized:
+                                tag_counts[normalized] = tag_counts.get(normalized, 0) + 1
+                    if tag_counts:
+                        projection_tags = sorted(
+                            tag_counts, key=lambda tag: (-tag_counts[tag], tag)
+                        )[:3]
+            except Exception:
+                pass
+
+        if not projection_tags:
+            try:
+                raw_projected = await redis.get("next_projection_tags")
+                if raw_projected:
+                    projection_tags = [
+                        t.strip().lower()
+                        for t in str(raw_projected).split(",")
+                        if t.strip()
+                    ][:3]
+            except Exception:
+                pass
+
+    creneau_actif = None
+    try:
+        now = datetime.utcnow()
+        creneau = await get_active_creneau(session, now)
+        if creneau is not None and calc_alpha(now, creneau) > 0:
+            focus_tags = [
+                t.strip().lower()
+                for t in str(creneau.tags_focus or "").split(",")
+                if t.strip()
+            ]
+            creneau_actif = CreneauActifInfo(
+                actif=True,
+                raison=creneau.raison or "",
+                focus_tags=focus_tags,
+            ).model_dump()
+    except Exception:
+        pass
+
+    return {
+        "votes_consideres": votes_consideres,
+        "projection_tags": projection_tags,
+        "creneau_actif": creneau_actif,
+    }
 
 
 async def get_now_playing_data(
@@ -85,11 +168,15 @@ async def get_now_playing_data(
             ).model_dump()
         if current_item is not None:
             history = [it for it in items if it["id"] != current_id][:3]
-            return {"current": current_item, "history": history}
+            live_meta = await _load_live_metadata(session, redis, current_id)
+            return {"current": current_item, "history": history, **live_meta}
 
+    fallback_id = items[0]["id"] if items else None
+    live_meta = await _load_live_metadata(session, redis, fallback_id)
     return {
         "current": items[0] if items else None,
         "history": items[1:4] if len(items) > 1 else [],
+        **live_meta,
     }
 
 

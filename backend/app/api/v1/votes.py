@@ -14,6 +14,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 import redis.asyncio as aioredis
 
+from app.api.v1.websockets import manager
 from app.core.database import get_redis
 from app.schemas.vote import VoteInput, VoteSummary
 
@@ -103,12 +104,24 @@ async def submit_vote(
 
     # 4. Agrégation temps réel
     voter_ids = await redis.smembers(votes_set_key)
+    tag_counts = {}
     if voter_ids:
         pipe = redis.pipeline()
         for sid in voter_ids:
             pipe.get(f"vote:{track_id}:{sid}")
+            pipe.get(f"vote_tags:{track_id}:{sid}")
         values = await pipe.execute()
-        valid_votes = [int(v) for v in values if v is not None]
+        valid_votes = []
+        for index in range(len(voter_ids)):
+            v = values[index * 2]
+            if v is None:
+                continue
+            valid_votes.append(int(v))
+            raw_tags = values[index * 2 + 1]
+            for tag in str(raw_tags or "").split(","):
+                normalized = tag.strip().lower()
+                if normalized:
+                    tag_counts[normalized] = tag_counts.get(normalized, 0) + 1
         avg_energy = sum(valid_votes) / len(valid_votes) if valid_votes else float(vote_data.energie)
         total = len(valid_votes)
         dissensus = calc_dissensus(valid_votes)
@@ -118,6 +131,21 @@ async def submit_vote(
         dissensus = 0.0
 
     await redis.set(f"track_dissensus:{track_id}", str(dissensus), ex=3600)
+
+    projection_tags = sorted(tag_counts, key=lambda tag: (-tag_counts[tag], tag))[:3]
+    if not projection_tags:
+        raw_projected = await redis.get("next_projection_tags")
+        if raw_projected:
+            projection_tags = [
+                t.strip().lower() for t in str(raw_projected).split(",") if t.strip()
+            ][:3]
+
+    await manager.broadcast({
+        "event": "votes_updated",
+        "track_id": track_id,
+        "votes_consideres": total,
+        "projection_tags": projection_tags,
+    })
 
     return VoteSummary(
         track_id=track_id,

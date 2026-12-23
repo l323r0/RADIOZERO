@@ -30,18 +30,16 @@
         </h1>
         <p class="track-artist">{{ currentTrack?.artiste || "RADIO-ZERO" }}</p>
 
-        <div v-if="visibleTags.length" class="tags-row">
-          <span v-for="tag in visibleTags" :key="tag" class="tag-pill">{{
-            tag
-          }}</span>
-        </div>
+        <p v-if="visibleTags.length" class="tags-line">
+          {{ visibleTags.join(" · ") }}
+        </p>
 
-        <p v-if="currentTrack" class="credit-line">
-          PROPOSE PAR {{ currentTrack.propose_par || "RADIO-ZERO" }}
+        <p v-if="contributorLabel" class="credit-line">
+          PROPOSE PAR {{ contributorLabel }}
         </p>
 
         <p v-if="totalVotes > 0" class="projection stage-projection">
-          {{ projectionSummary }}
+          {{ stageProjectionSummary }}
         </p>
 
         <button
@@ -71,25 +69,16 @@
             activeDrawer = activeDrawer === 'influence' ? null : 'influence'
           "
         >
-          INFLUENCER · {{ countdownLabel }}
+          INFLUENCER
         </button>
-      </footer>
-
-      <footer v-else class="bottom-bar eco-footer">
-        <span>RADIO INFLUENCEE PAR SON PUBLIC</span>
       </footer>
 
       <section v-if="activeDrawer === 'menu'" class="drawer">
         <h3>Comment ça marche ?</h3>
         <p class="menu-text">
-          RADIO-ZERO est une webradio libre et participative diffusant 12h–00h.
-          Utilise <strong>INFLUENCER</strong> pour moduler l'énergie et les tags
-          des prochains morceaux (1 vote modifiable par titre, réinitialisé à
-          chaque piste).
+          Webradio participative 12h–00h : utilise <strong>INFLUENCER</strong> pour
+          voter sur l'énergie (-1 ou +1, une fois par titre) et proposer des tags.
         </p>
-        <div class="menu-links">
-          <a class="pill" href="/admin">Console Maître (ADMIN)</a>
-        </div>
       </section>
 
       <section v-if="!isEco && activeDrawer === 'history'" class="drawer">
@@ -117,9 +106,6 @@
             >
               -1
             </button>
-            <strong class="energy-value">
-              {{ voteEnergy === 4 ? "+1" : voteEnergy === 2 ? "-1" : "0" }}
-            </strong>
             <button
               type="button"
               class="energy-btn"
@@ -134,7 +120,7 @@
 
         <div class="tag-cloud">
           <button
-            v-for="tag in canonicalTags"
+            v-for="tag in displayedInfluenceTags"
             :key="tag"
             class="cloud-tag"
             :class="{ selected: selectedTags.includes(tag) }"
@@ -142,11 +128,15 @@
           >
             {{ tag }}
           </button>
+          <button
+            type="button"
+            class="cloud-tag cloud-toggle"
+            @click="showAllTags = !showAllTags"
+          >
+            {{ showAllTags ? "- REDUIRE" : "+ TOUS LES TAGS" }}
+          </button>
         </div>
 
-        <p class="projection">
-          {{ projectionSummary }}
-        </p>
         <p v-if="voteFeedback" class="feedback">{{ voteFeedback }}</p>
       </section>
     </template>
@@ -198,9 +188,9 @@ let wantsAudioPlayback = false;
 
 const voteEnergy = ref(3);
 const selectedTags = ref([]);
+const showAllTags = ref(false);
 const totalVotes = ref(0);
 const voteFeedback = ref("");
-const countdownSec = ref(30);
 
 const canonicalTags = [
   "afro",
@@ -236,15 +226,40 @@ const visibleTags = computed(() => {
     .slice(0, 3);
 });
 
+const contributorLabel = computed(() => {
+  const author = String(currentTrack.value?.propose_par || "").trim();
+  if (!author || author.toUpperCase() === "RADIO-ZERO") return "";
+  return author;
+});
+
 const projectionTags = ref([]);
 
-const projectionSummary = computed(() => {
+const displayedInfluenceTags = computed(() => {
+  if (showAllTags.value) return canonicalTags;
+  const prioritized = [];
+  const addUnique = (tag) => {
+    const normalized = String(tag || "").trim().toLowerCase();
+    if (canonicalTags.includes(normalized) && !prioritized.includes(normalized)) {
+      prioritized.push(normalized);
+    }
+  };
+  for (const tag of visibleTags.value) addUnique(tag);
+  for (const tag of selectedTags.value) addUnique(tag);
+  for (const tag of projectionTags.value) addUnique(tag);
+  for (const tag of canonicalTags) {
+    if (prioritized.length >= 8) break;
+    addUnique(tag);
+  }
+  return prioritized;
+});
+
+const stageProjectionSummary = computed(() => {
   const tags = projectionTags.value.length
-    ? projectionTags.value.join(", ")
-    : visibleTags.value.join(", ") || "dérive libre";
+    ? projectionTags.value.join(" · ")
+    : visibleTags.value.join(" · ") || "DERIVE LIBRE";
   const count = totalVotes.value;
-  const voteLabel = count > 1 ? `${count} votes considérés` : `${count} vote considéré`;
-  return `Trajectoire estimée : ${tags}… — votez pour la dévier · ${voteLabel}`;
+  const voteLabel = count > 1 ? `${count} VOTES` : `${count} VOTE`;
+  return `SUITE : ${tags} · ${voteLabel}`;
 });
 
 const audioStatusLabel = computed(() => {
@@ -252,10 +267,6 @@ const audioStatusLabel = computed(() => {
     return streamReconnectAttempts.value ? "RECONNEXION" : "CONNEXION";
   return isPlaying.value ? "PAUSE / EN DIRECT" : "LECTURE";
 });
-
-const countdownLabel = computed(
-  () => `0:${String(countdownSec.value).padStart(2, "0")}`,
-);
 
 const isSkipping = ref(false);
 const skipFeedback = ref("");
@@ -282,7 +293,6 @@ async function triggerSkip() {
 let ws = null;
 let wsReconnectTimer = null;
 let nowPlayingPollTimer = null;
-let timer = null;
 let voteDebounce = null;
 let isUnmounting = false;
 
@@ -413,7 +423,7 @@ async function sendVote() {
     }
     const data = await res.json();
     totalVotes.value = data.total_votes ?? 0;
-    voteFeedback.value = `Vote pris en compte (énergie moy. ${data.target_energy})`;
+    voteFeedback.value = "";
   } catch (err) {
     if (!(err instanceof Error && err.message.startsWith("HTTP ")) && sentEnergy !== 3) {
       voteEnergy.value = 3;
@@ -469,9 +479,9 @@ function applyPayload(data) {
   if (next && next.id !== currentTrack.value?.id) {
     voteEnergy.value = 3;
     selectedTags.value = [];
+    showAllTags.value = false;
     voteFeedback.value = "";
     skipFeedback.value = "";
-    countdownSec.value = 30;
   }
   if (next) currentTrack.value = next;
   if (data.history || data.previous)
@@ -511,16 +521,12 @@ onMounted(() => {
   document.addEventListener("visibilitychange", handleVisibilityChange);
   window.addEventListener("online", handleNetworkOnline);
   nowPlayingPollTimer = setInterval(fetchNowPlaying, 5000);
-  timer = setInterval(() => {
-    countdownSec.value = countdownSec.value > 0 ? countdownSec.value - 1 : 30;
-  }, 1000);
 });
 
 onBeforeUnmount(() => {
   isUnmounting = true;
   document.removeEventListener("visibilitychange", handleVisibilityChange);
   window.removeEventListener("online", handleNetworkOnline);
-  clearInterval(timer);
   clearInterval(nowPlayingPollTimer);
   clearTimeout(wsReconnectTimer);
   clearTimeout(voteDebounce);
@@ -563,7 +569,7 @@ onBeforeUnmount(() => {
 }
 .brand {
   font-weight: 800;
-  font-size: clamp(0.9rem, 2vw, 1.05rem);
+  font-size: clamp(1rem, 2.2vw, 1.2rem);
   letter-spacing: 0.16em;
   padding: 0.9rem clamp(0.85rem, 3vw, 1.5rem);
   display: flex;
@@ -586,7 +592,7 @@ onBeforeUnmount(() => {
   cursor: pointer;
   text-decoration: none;
   font-family: inherit;
-  font-size: clamp(0.8rem, 1.8vw, 0.92rem);
+  font-size: clamp(0.88rem, 2vw, 1rem);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -598,9 +604,10 @@ onBeforeUnmount(() => {
 }
 .drawer-btn {
   flex: 1;
+  min-width: 0;
   text-align: left;
   border-left: none;
-  font-size: clamp(0.85rem, 2vw, 1rem);
+  font-size: clamp(0.95rem, 2.2vw, 1.12rem);
   padding: 1rem clamp(0.85rem, 3vw, 1.5rem);
 }
 .drawer-btn + .drawer-btn {
@@ -615,13 +622,13 @@ onBeforeUnmount(() => {
 }
 .creneau-banner {
   display: inline-block;
-  font-size: clamp(0.78rem, 1.8vw, 0.9rem);
+  font-size: clamp(0.88rem, 2vw, 1rem);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: #000000;
   background: #e02418;
-  padding: 0.3rem 0.65rem;
+  padding: 0.35rem 0.7rem;
   margin: 0 0 1.25rem;
 }
 .track-title {
@@ -631,7 +638,7 @@ onBeforeUnmount(() => {
     "Helvetica Neue",
     Arial,
     sans-serif;
-  font-size: clamp(2rem, 6.2vw, 5rem);
+  font-size: clamp(2.25rem, 6.8vw, 5.4rem);
   font-weight: 800;
   letter-spacing: -0.03em;
   margin: 0;
@@ -646,40 +653,33 @@ onBeforeUnmount(() => {
     "Helvetica Neue",
     Arial,
     sans-serif;
-  font-size: clamp(1.1rem, 2.4vw, 1.75rem);
+  font-size: clamp(1.25rem, 2.8vw, 1.95rem);
   font-weight: 600;
   color: #f4e4c1;
-  margin: 0.7rem 0 1.5rem;
+  margin: 0.75rem 0 1.5rem;
   padding-bottom: 1rem;
   border-bottom: 2px solid #f4e4c1;
+  overflow-wrap: anywhere;
 }
-.tags-row {
-  display: flex;
-  justify-content: flex-start;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-  margin-bottom: 1.1rem;
-}
-.tag-pill {
-  border: 1px solid #f4e4c1;
-  border-radius: 0;
-  padding: 0.3rem 0.7rem;
-  font-size: clamp(0.78rem, 1.7vw, 0.88rem);
+.tags-line {
+  font-size: clamp(0.92rem, 2.1vw, 1.08rem);
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
   color: #f4e4c1;
+  margin: 0 0 1.25rem;
 }
 .credit-line {
-  font-size: clamp(0.84rem, 1.8vw, 0.95rem);
+  font-size: clamp(0.92rem, 2vw, 1.05rem);
   letter-spacing: 0.06em;
   color: #f4e4c1;
-  margin: 0 0 1.75rem;
+  margin: 0 0 1.25rem;
 }
 .play-btn {
   border: 2px solid #f4e4c1;
-  padding: 0.95rem 2.25rem;
-  font-size: clamp(0.95rem, 2vw, 1.05rem);
+  margin-top: 0.5rem;
+  padding: 1rem 2.35rem;
+  font-size: clamp(1.05rem, 2.2vw, 1.18rem);
   font-weight: 800;
   background: #f4e4c1;
   color: #000000;
@@ -688,13 +688,6 @@ onBeforeUnmount(() => {
   background: #e02418;
   border-color: #e02418;
   color: #000000;
-}
-.eco-footer {
-  justify-content: flex-start;
-  padding: 0.95rem clamp(0.85rem, 3vw, 1.5rem);
-  color: #f4e4c1;
-  font-size: clamp(0.82rem, 1.8vw, 0.92rem);
-  letter-spacing: 0.08em;
 }
 .skip-pill {
   background: #e02418;
@@ -719,23 +712,20 @@ onBeforeUnmount(() => {
   border: 2px solid #f4e4c1;
   border-radius: 0;
   padding: clamp(1.1rem, 3vw, 1.75rem);
+  overflow-wrap: anywhere;
 }
 .drawer h3 {
   margin: 0 0 1.15rem;
-  font-size: clamp(1rem, 2.2vw, 1.2rem);
+  font-size: clamp(1.1rem, 2.4vw, 1.32rem);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   border-bottom: 1px solid #f4e4c1;
   padding-bottom: 0.6rem;
 }
 .menu-text {
-  font-size: clamp(0.95rem, 2vw, 1.06rem);
+  font-size: clamp(1.02rem, 2.2vw, 1.16rem);
   line-height: 1.55;
-  margin: 0 0 1.15rem;
-}
-.menu-links .pill {
-  display: inline-block;
-  border: 1px solid #f4e4c1;
+  margin: 0;
 }
 .energy-control {
   display: flex;
@@ -746,7 +736,7 @@ onBeforeUnmount(() => {
   margin-bottom: 1.25rem;
 }
 .energy-label {
-  font-size: clamp(0.95rem, 2.1vw, 1.1rem);
+  font-size: clamp(1.02rem, 2.2vw, 1.18rem);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -757,15 +747,15 @@ onBeforeUnmount(() => {
   border: 1px solid #f4e4c1;
 }
 .energy-btn {
-  min-width: 56px;
-  min-height: 44px;
-  padding: 0.55rem 1rem;
+  min-width: 60px;
+  min-height: 46px;
+  padding: 0.6rem 1.1rem;
   border: none;
   border-radius: 0;
   background: #000000;
   color: #f4e4c1;
   font-family: inherit;
-  font-size: clamp(0.95rem, 2vw, 1.08rem);
+  font-size: clamp(1.02rem, 2.2vw, 1.18rem);
   font-weight: 800;
   cursor: pointer;
 }
@@ -788,15 +778,8 @@ onBeforeUnmount(() => {
   color: #e02418;
   opacity: 0.55;
 }
-.energy-value {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 78px;
-  padding: 0.55rem 0.9rem;
+.energy-btn + .energy-btn {
   border-left: 1px solid #f4e4c1;
-  border-right: 1px solid #f4e4c1;
-  font-size: clamp(0.95rem, 2.1vw, 1.1rem);
 }
 .tag-cloud {
   display: flex;
@@ -806,8 +789,11 @@ onBeforeUnmount(() => {
 }
 .cloud-tag {
   border: 1px solid #f4e4c1;
-  padding: 0.55rem 0.85rem;
-  font-size: clamp(0.85rem, 2vw, 0.98rem);
+  padding: 0.6rem 0.95rem;
+  font-size: clamp(0.95rem, 2.1vw, 1.08rem);
+}
+.cloud-toggle {
+  border-style: dashed;
 }
 .cloud-tag.selected {
   background: #e02418;
@@ -815,17 +801,17 @@ onBeforeUnmount(() => {
   border-color: #e02418;
 }
 .projection {
-  font-size: clamp(0.95rem, 2vw, 1.08rem);
+  font-size: clamp(1rem, 2.2vw, 1.16rem);
   line-height: 1.55;
   color: #f4e4c1;
   border-left: 4px solid #e02418;
   padding-left: 0.85rem;
 }
 .stage-projection {
-  margin: -0.75rem 0 1.5rem;
+  margin: 0 0 1.25rem;
 }
 .feedback {
-  font-size: clamp(0.9rem, 1.9vw, 1rem);
+  font-size: clamp(0.96rem, 2vw, 1.08rem);
   color: #e02418;
   margin-top: 0.65rem;
 }
@@ -836,7 +822,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
-  font-size: clamp(0.95rem, 2.1vw, 1.12rem);
+  font-size: clamp(1.02rem, 2.2vw, 1.2rem);
   line-height: 1.45;
 }
 .history-list li + li {

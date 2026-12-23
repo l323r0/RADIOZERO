@@ -1148,6 +1148,116 @@ def test_master_skip_delegates_track_selection_to_liquidsoap():
     print("SUCCESS: Le skip ne pré-sélectionne pas un titre et signale l'échec Liquidsoap.")
 
 
+def test_live_metadata_and_vote_ws_broadcast():
+    import asyncio
+    import os
+    import sys
+    from datetime import datetime, timedelta
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+
+    from fastapi import Response
+    from app.api.v1 import radio, votes
+    from app.schemas.vote import VoteInput
+
+    class FakePipe:
+        def __init__(self, store):
+            self.store = store
+            self.keys = []
+
+        def get(self, key):
+            self.keys.append(key)
+
+        async def execute(self):
+            return [self.store.get(k) for k in self.keys]
+
+    class FakeRedis:
+        def __init__(self):
+            self.store = {"current_track_id": "42", "next_projection_tags": "jazz,funk"}
+            self.sets = {}
+
+        async def incr(self, k):
+            self.store[k] = int(self.store.get(k, 0)) + 1
+            return self.store[k]
+
+        async def expire(self, k, _t):
+            return True
+
+        async def get(self, k):
+            return self.store.get(k)
+
+        async def set(self, k, v, ex=None):
+            self.store[k] = str(v)
+            return True
+
+        async def sadd(self, k, v):
+            self.sets.setdefault(k, set()).add(v)
+
+        async def smembers(self, k):
+            return self.sets.get(k, set())
+
+        def pipeline(self):
+            return FakePipe(self.store)
+
+    class FakeSession:
+        def __init__(self, rows, creneau=None):
+            self.rows = rows
+            self.creneau = creneau
+            self.calls = 0
+
+        async def execute(self, _stmt):
+            self.calls += 1
+            if self.calls == 1:
+                return SimpleNamespace(all=lambda: self.rows)
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(first=lambda: self.creneau))
+
+    async def verify():
+        redis = FakeRedis()
+        now = datetime.utcnow()
+        track = SimpleNamespace(
+            id=42, titre="Live", artiste="A", style="Jazz", bpm=120.0, tags="jazz", propose_par="Test"
+        )
+        creneau = SimpleNamespace(
+            raison="Soirée Jazz",
+            tags_focus="jazz, fusion",
+            checkin_ok=True,
+            checkin_at=now - timedelta(minutes=10),
+            debut=now - timedelta(minutes=5),
+            fin=now + timedelta(minutes=30),
+        )
+        broadcasts = []
+
+        async def fake_broadcast(payload):
+            broadcasts.append(payload)
+
+        with patch.object(votes.manager, "broadcast", side_effect=fake_broadcast):
+            req = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), cookies={"radio_sid": "s1"})
+            await votes.submit_vote(VoteInput(energie=4, tags=["techno", "house"]), req, Response(), redis)
+
+        assert broadcasts[-1] == {
+            "event": "votes_updated",
+            "track_id": 42,
+            "votes_consideres": 1,
+            "projection_tags": ["house", "techno"],
+        }
+
+        payload = await radio.get_now_playing_data(FakeSession([(track, now)], creneau=creneau), redis)
+        assert payload["votes_consideres"] == 1
+        assert payload["projection_tags"] == ["house", "techno"]
+        assert payload["creneau_actif"] == {
+            "actif": True,
+            "raison": "Soirée Jazz",
+            "focus_tags": ["jazz", "fusion"],
+        }
+
+    asyncio.run(verify())
+    print("SUCCESS: /now-playing et /ws exposent votes_consideres, projection_tags et creneau_actif.")
+
+
 if __name__ == "__main__":
     test_scoring()
     test_empty_slot_tags_do_not_dilute_audience_intent()
@@ -1162,3 +1272,4 @@ if __name__ == "__main__":
     test_arc_reselects_after_missing_first_track()
     test_arc_fallback_levels_match_spec()
     test_master_skip_delegates_track_selection_to_liquidsoap()
+    test_live_metadata_and_vote_ws_broadcast()

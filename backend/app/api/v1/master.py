@@ -4,15 +4,17 @@ jingle et la lecture d'état sont protégés par X-Api-Token.
 """
 import logging
 import random
+from typing import Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, status
-from sqlalchemy import select
+from pydantic import BaseModel
+from sqlalchemy import desc, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 import redis.asyncio as aioredis
 
 from app.core.config import settings
 from app.core.database import get_db_session, get_redis
-from app.models.track import FX
+from app.models.track import FX, TrackSuggestion
 from app.services.match_matrix import match_matrix
 from app.services.liquidsoap_control import is_fx_file_available, request_liquidsoap_skip
 
@@ -44,13 +46,7 @@ async def get_master_status(
     }
 
 
-@router.post("/skip")
-async def on_master_skip(
-    x_api_token: str | None = Header(None),
-    session: AsyncSession = Depends(get_db_session),
-):
-    _verify_master_token(x_api_token)
-
+async def execute_skip_with_fx(session: AsyncSession) -> dict:
     fx_path = None
     try:
         result = await session.execute(
@@ -65,9 +61,9 @@ async def on_master_skip(
         if available_fx:
             fx_path = random.choice(available_fx).path
         else:
-            logger.info("[Master Skip] Aucun FX disponible; skip sans FX.")
+            logger.info("[Skip] Aucun FX disponible; skip sans FX.")
     except SQLAlchemyError as err:
-        logger.warning("[Master Skip] Sélection du FX impossible; skip sans FX : %s", err)
+        logger.warning("[Skip] Sélection du FX impossible; skip sans FX : %s", err)
 
     if not await request_liquidsoap_skip(fx_path):
         raise HTTPException(
@@ -75,8 +71,17 @@ async def on_master_skip(
             detail="Impossible de transmettre le skip à Liquidsoap.",
         )
 
-    logger.info("[Master Skip] Skip transmis à Liquidsoap; le prochain titre sera choisi par /next.")
+    logger.info("[Skip] Skip transmis à Liquidsoap; le prochain titre sera choisi par /next.")
     return {"status": "skip_requested"}
+
+
+@router.post("/skip")
+async def on_master_skip(
+    x_api_token: str | None = Header(None),
+    session: AsyncSession = Depends(get_db_session),
+):
+    _verify_master_token(x_api_token)
+    return await execute_skip_with_fx(session)
 
 
 @router.post("/fx/{fx_id}")
@@ -103,3 +108,71 @@ async def trigger_jingle(
         status_code=status.HTTP_501_NOT_IMPLEMENTED,
         detail=f"Le déclenchement du jingle {jingle_id} n'est pas encore câblé à Liquidsoap.",
     )
+
+
+class SuggestionStatusUpdate(BaseModel):
+    status: Literal["pending", "approved", "rejected"]
+
+
+@router.get("/suggestions")
+async def list_suggestions(
+    x_api_token: str | None = Header(None),
+    session: AsyncSession = Depends(get_db_session),
+):
+    """Liste privée des propositions YouTube soumises par le public."""
+    _verify_master_token(x_api_token)
+    result = await session.execute(
+        select(TrackSuggestion)
+        .order_by(desc(TrackSuggestion.created_at), desc(TrackSuggestion.id))
+        .limit(100)
+    )
+    rows = result.scalars().all()
+    return [
+        {
+            "id": item.id,
+            "youtube_url": item.youtube_url,
+            "youtube_video_id": item.youtube_video_id,
+            "tags": item.tags,
+            "status": item.status,
+            "created_at": item.created_at.isoformat() if item.created_at else None,
+        }
+        for item in rows
+    ]
+
+
+@router.patch("/suggestions/{suggestion_id}")
+async def update_suggestion_status(
+    suggestion_id: int,
+    payload: SuggestionStatusUpdate,
+    x_api_token: str | None = Header(None),
+    session: AsyncSession = Depends(get_db_session),
+):
+    _verify_master_token(x_api_token)
+    result = await session.execute(
+        select(TrackSuggestion).where(TrackSuggestion.id == suggestion_id).limit(1)
+    )
+    item = result.scalars().first()
+    if not item:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Proposition introuvable.")
+    item.status = payload.status
+    session.add(item)
+    await session.commit()
+    return {"id": item.id, "status": item.status}
+
+
+@router.delete("/suggestions/{suggestion_id}")
+async def delete_suggestion(
+    suggestion_id: int,
+    x_api_token: str | None = Header(None),
+    session: AsyncSession = Depends(get_db_session),
+):
+    _verify_master_token(x_api_token)
+    result = await session.execute(
+        select(TrackSuggestion).where(TrackSuggestion.id == suggestion_id).limit(1)
+    )
+    item = result.scalars().first()
+    if not item:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Proposition introuvable.")
+    await session.delete(item)
+    await session.commit()
+    return {"deleted": True, "id": suggestion_id}

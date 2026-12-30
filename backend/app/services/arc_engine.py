@@ -138,11 +138,8 @@ def _intent_score(
     target_energy: Optional[float] = None,
     target_tags: Optional[Union[Set[str], Mapping[str, float]]] = None,
 ) -> float:
-    """Proximité entre un candidat et l'intention (dérive / votes / créneau)."""
+    """Proximité entre un candidat et l'intention (tags votés / créneau)."""
     parts: List[float] = []
-    if target_energy is not None:
-        cand_e = float(getattr(candidate, "energie", 3) or 3)
-        parts.append(max(0.0, 1.0 - abs(cand_e - float(target_energy)) / 4.0))
     if target_tags:
         cand_tags = _parse_tags(candidate)
         if isinstance(target_tags, Mapping):

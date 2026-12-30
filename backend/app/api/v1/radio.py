@@ -1,15 +1,18 @@
 from datetime import datetime
+import re
 import secrets
 from typing import List, Optional
+from urllib.parse import parse_qs, urlparse
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 import redis.asyncio as aioredis
 
 from app.core.config import settings
 from app.core.database import get_db_session, get_redis
-from app.models.track import PlayHistory, Track
+from app.models.track import PlayHistory, Track, TrackSuggestion
+from app.services.match_matrix import KEY_STRENGTH_MIN, match_matrix
 from app.services.selection_context import (
     calc_alpha,
     get_active_creneau,
@@ -26,9 +29,11 @@ class NowPlayingTrack(BaseModel):
     artiste: str
     style: str
     bpm: float
+    musical_key: Optional[str] = None
     tags: Optional[str] = None
     propose_par: Optional[str] = None
     played_at: Optional[str] = None
+    can_public_skip: bool = False
 
 
 class CreneauActifInfo(BaseModel):
@@ -49,12 +54,34 @@ class NowPlayingResponse(BaseModel):
     votes_consideres: int = 0
     projection_tags: List[str] = []
     arc_tags: List[str] = []
+    related_tags: List[str] = []
     audience_tags: List[str] = []
     audience_tag_counts: List[TagVoteCount] = []
     audience_energy_delta: Optional[float] = None
     energy_up_count: int = 0
     energy_down_count: int = 0
     creneau_actif: Optional[CreneauActifInfo] = None
+
+
+_PUBLIC_SKIP_REQUIRED_TAGS = {"rap", "typebeat"}
+PUBLIC_SKIP_COOLDOWN_SEC = 10
+PUBLIC_SKIP_TRACK_LOCK_SEC = 30
+
+
+def _is_public_skip_eligible(raw_tags: Optional[str]) -> bool:
+    if not raw_tags:
+        return False
+    track_tags = {t.strip().lower() for t in str(raw_tags).split(",") if t.strip()}
+    return _PUBLIC_SKIP_REQUIRED_TAGS.issubset(track_tags)
+
+
+def _display_musical_key(track: Track) -> Optional[str]:
+    if track.key_strength is None or not KEY_STRENGTH_MIN < track.key_strength <= 1:
+        return None
+    match = re.fullmatch(r"([A-G](?:#|b)?)\s+(major|minor)", (track.key_note or "").strip())
+    if not match:
+        return None
+    return match.group(1) + ("m" if match.group(2) == "minor" else "")
 
 
 async def _load_live_metadata(
@@ -72,14 +99,10 @@ async def _load_live_metadata(
 
     if redis is not None:
         try:
-            _energies, audience_tag_counts, deltas, votes_consideres = await read_active_vote_breakdown(
+            _energies, audience_tag_counts, _deltas, votes_consideres = await read_active_vote_breakdown(
                 redis
             )
             audience_tags = [item["tag"] for item in audience_tag_counts]
-            if deltas:
-                audience_energy_delta = round(sum(deltas) / len(deltas), 2)
-                energy_up_count = sum(1 for d in deltas if d > 0)
-                energy_down_count = sum(1 for d in deltas if d < 0)
         except Exception:
             pass
 
@@ -167,9 +190,11 @@ async def get_now_playing_data(
             artiste=track.artiste,
             style=track.style,
             bpm=track.bpm,
+            musical_key=_display_musical_key(track),
             tags=track.tags,
             propose_par=track.propose_par,
             played_at=played_at.isoformat() if played_at else None,
+            can_public_skip=_is_public_skip_eligible(track.tags),
         ).model_dump()
         for track, played_at in rows
     ]
@@ -181,24 +206,29 @@ async def get_now_playing_data(
             track = res_cur.scalars().first()
             if track:
                 current_item = NowPlayingTrack(
-                id=track.id,
-                titre=track.titre,
-                artiste=track.artiste,
-                style=track.style,
-                bpm=track.bpm,
-                tags=track.tags,
-                propose_par=track.propose_par,
-            ).model_dump()
+                    id=track.id,
+                    titre=track.titre,
+                    artiste=track.artiste,
+                    style=track.style,
+                    bpm=track.bpm,
+                    musical_key=_display_musical_key(track),
+                    tags=track.tags,
+                    propose_par=track.propose_par,
+                    can_public_skip=_is_public_skip_eligible(track.tags),
+                ).model_dump()
         if current_item is not None:
             history = [it for it in items if it["id"] != current_id][:3]
             live_meta = await _load_live_metadata(session, redis, current_id)
-            return {"current": current_item, "history": history, **live_meta}
+            related_tags = match_matrix.get_related_tags(current_item.get("tags"), limit=8)
+            return {"current": current_item, "history": history, "related_tags": related_tags, **live_meta}
 
     fallback_id = items[0]["id"] if items else None
     live_meta = await _load_live_metadata(session, redis, fallback_id)
+    fallback_tags = items[0].get("tags") if items else None
     return {
         "current": items[0] if items else None,
         "history": items[1:4] if len(items) > 1 else [],
+        "related_tags": match_matrix.get_related_tags(fallback_tags, limit=8),
         **live_meta,
     }
 
@@ -249,3 +279,162 @@ async def unlock_beta(payload: BetaUnlockInput, response: Response):
         max_age=86400 * 30,
     )
     return {"unlocked": True}
+
+
+_YOUTUBE_HOSTS = {
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+    "youtu.be",
+    "www.youtu.be",
+}
+_YOUTUBE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+
+
+def _parse_youtube_url(raw_url: str) -> tuple[str, str]:
+    url = str(raw_url or "").strip()
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError("Le lien doit commencer par http:// ou https://.")
+    host = (parsed.hostname or "").lower()
+    if host not in _YOUTUBE_HOSTS:
+        raise ValueError("Seuls les liens YouTube sont acceptés.")
+
+    video_id = ""
+    path_parts = [p for p in parsed.path.split("/") if p]
+    if host in ("youtu.be", "www.youtu.be"):
+        if path_parts:
+            video_id = path_parts[0]
+    else:
+        if parsed.path == "/watch":
+            video_id = (parse_qs(parsed.query).get("v") or [""])[0]
+        elif len(path_parts) >= 2 and path_parts[0] in ("shorts", "embed", "live"):
+            video_id = path_parts[1]
+
+    if not _YOUTUBE_ID_RE.fullmatch(video_id):
+        raise ValueError("Lien vidéo YouTube invalide ou incomplet.")
+
+    return f"https://www.youtube.com/watch?v={video_id}", video_id
+
+
+def _normalize_suggestion_tags(raw_tags: Optional[str]) -> Optional[str]:
+    if not raw_tags:
+        return None
+    parts = [
+        re.sub(r"\s+", " ", part.strip().lower())
+        for part in str(raw_tags).split(",")
+        if part.strip()
+    ]
+    unique = list(dict.fromkeys(parts))
+    joined = ",".join(unique)
+    return joined[:255] if joined else None
+
+
+class TrackSuggestionInput(BaseModel):
+    youtube_url: str = Field(min_length=8, max_length=500)
+    tags: Optional[str] = Field(default=None, max_length=255)
+
+
+@router.post("/suggestions", status_code=status.HTTP_201_CREATED)
+async def submit_track_suggestion(
+    payload: TrackSuggestionInput,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+    redis: aioredis.Redis = Depends(get_redis),
+):
+    """Enregistre une proposition YouTube dans la file privée (/admin) sans téléchargement automatique."""
+    from app.api.v1.votes import _extract_client_ip, _hash_ip_daily
+
+    try:
+        canonical_url, video_id = _parse_youtube_url(payload.youtube_url)
+    except ValueError as err:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(err),
+        ) from err
+
+    if redis is not None:
+        ip_hash = _hash_ip_daily(_extract_client_ip(request))
+        rate_key = f"rate_suggest:{ip_hash}"
+        count = await redis.incr(rate_key)
+        if count == 1:
+            await redis.expire(rate_key, 3600)
+        if count > 10:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Trop de propositions envoyées. Réessayez plus tard.",
+            )
+
+    clean_tags = _normalize_suggestion_tags(payload.tags)
+    suggestion = TrackSuggestion(
+        youtube_url=canonical_url,
+        youtube_video_id=video_id,
+        tags=clean_tags,
+        status="pending",
+    )
+    session.add(suggestion)
+    await session.commit()
+    await session.refresh(suggestion)
+    return {
+        "ok": True,
+        "id": suggestion.id,
+        "youtube_url": suggestion.youtube_url,
+        "tags": suggestion.tags,
+    }
+
+
+@router.post("/skip")
+async def public_skip(
+    session: AsyncSession = Depends(get_db_session),
+    redis: aioredis.Redis = Depends(get_redis),
+):
+    """Skip public autorisé uniquement si le morceau actif possède à la fois 'rap' et 'typebeat'."""
+    from app.api.v1.master import execute_skip_with_fx
+
+    track = None
+    current_raw = await redis.get("current_track_id") if redis is not None else None
+    if current_raw is not None:
+        try:
+            res = await session.execute(select(Track).where(Track.id == int(current_raw)).limit(1))
+            track = res.scalars().first()
+        except (TypeError, ValueError):
+            track = None
+
+    if track is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Aucune piste active disponible pour le skip.",
+        )
+
+    if not _is_public_skip_eligible(track.tags):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Le skip public est réservé aux morceaux rap + typebeat.",
+        )
+
+    cooldown_key = "public_skip_cooldown"
+    track_lock_key = f"public_skip_track:{track.id}"
+    if redis is not None:
+        cooldown_acquired = await redis.set(cooldown_key, "1", ex=PUBLIC_SKIP_COOLDOWN_SEC, nx=True)
+        if not cooldown_acquired:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Un skip vient d'être déclenché, patientez quelques secondes.",
+            )
+        track_acquired = await redis.set(track_lock_key, "1", ex=PUBLIC_SKIP_TRACK_LOCK_SEC, nx=True)
+        if not track_acquired:
+            if hasattr(redis, "delete"):
+                await redis.delete(cooldown_key)
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Skip déjà déclenché pour ce titre.",
+            )
+
+    try:
+        return await execute_skip_with_fx(session)
+    except Exception:
+        if redis is not None and hasattr(redis, "delete"):
+            await redis.delete(track_lock_key)
+            await redis.delete(cooldown_key)
+        raise

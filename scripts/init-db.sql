@@ -137,6 +137,17 @@ CREATE TABLE IF NOT EXISTS play_history (
 
 CREATE INDEX IF NOT EXISTS idx_play_history_played_at ON play_history(played_at);
 
+CREATE TABLE IF NOT EXISTS track_suggestions (
+    id SERIAL PRIMARY KEY,
+    youtube_url TEXT NOT NULL,
+    youtube_video_id VARCHAR(32),
+    tags VARCHAR(255),
+    status VARCHAR(20) DEFAULT 'pending' NOT NULL,
+    created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT (NOW() AT TIME ZONE 'UTC') NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_track_suggestions_status_created ON track_suggestions(status, created_at DESC);
+
 -- =============================================================================
 -- DICTIONNAIRE INITIAL DES TAGS AUTORISÉS (tags_ref) — 21 tags
 -- Source : manifeste RADIO — section "Tags" (liste plate, minuscules)

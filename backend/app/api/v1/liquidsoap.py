@@ -26,7 +26,6 @@ LAST_RETURNED_TRACK_ID_KEY = "last_returned_track_id"
 LAST_RETURNED_TRACK_TTL_SEC = 300
 NEXT_PROJECTION_TAGS_KEY = "next_projection_tags"
 CURRENT_TRACK_STARTED_AT_KEY = "current_track_started_at"
-CURRENT_TRACK_ENERGY_KEY = "current_track_energie"
 _next_selection_lock = asyncio.Lock()
 
 
@@ -78,7 +77,6 @@ local current_started_at = tonumber(redis.call("GET", KEYS[2]))
 if current_started_at == nil or incoming_started_at >= current_started_at then
   redis.call("SET", KEYS[1], ARGV[1])
   redis.call("SET", KEYS[2], ARGV[2])
-  redis.call("SET", KEYS[3], ARGV[3])
 end
 return 1
 """
@@ -211,7 +209,7 @@ async def track_started(
         session.add(PlayHistory(
             track_id=track.id,
             played_at=started_at,
-            target_energy=float(track.energie),
+            target_energy=None,
             total_votes=0,
         ))
     await session.commit()
@@ -219,13 +217,11 @@ async def track_started(
     # L'ID actif n'est publié qu'après la persistance du démarrage.
     await redis.eval(
         _RECORD_STARTED_TRACK,
-        3,
+        2,
         "current_track_id",
         CURRENT_TRACK_STARTED_AT_KEY,
-        CURRENT_TRACK_ENERGY_KEY,
         str(track.id),
         str(round(payload.started_at * 1_000_000)),
-        str(track.energie),
     )
     # 3. Notifie l'UI WebSocket
     now_playing = await get_now_playing_data(session, redis)

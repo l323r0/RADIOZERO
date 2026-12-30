@@ -22,7 +22,6 @@ _MATCH_FIELDS = (
     "camelot",
     "key_strength",
     "style",
-    "energie",
     "danceabilite",
     "rms_edge_out",
     "rms_edge_in",
@@ -116,9 +115,8 @@ def compute_match(track_a, track_b) -> float:
     s_bpm = compat_bpm(getattr(track_a, "bpm", None), getattr(track_b, "bpm", None))
     s_camelot = compat_camelot(track_a, track_b)
     s_style = _prox_style(getattr(track_a, "style", None), getattr(track_b, "style", None))
-    s_energie = _prox_num(getattr(track_a, "energie", None), getattr(track_b, "energie", None), 4.0)
     s_dance = _prox_num(getattr(track_a, "danceabilite", None), getattr(track_b, "danceabilite", None), 1.0)
-    s_global = _mean((s_bpm, s_camelot, s_style, s_energie, s_dance))
+    s_global = _mean((s_bpm, s_camelot, s_style, s_dance))
 
     s_rms = _prox_num(getattr(track_a, "rms_edge_out", None), getattr(track_b, "rms_edge_in", None), 0.5)
     s_cent = _prox_num(getattr(track_a, "centroid_out", None), getattr(track_b, "centroid_in", None), 4000.0)
@@ -131,6 +129,25 @@ def compute_match(track_a, track_b) -> float:
     return _clamp01(score)
 
 
+def _build_tag_cooccurrence(tracks: Sequence[object]) -> Dict[str, Dict[str, int]]:
+    cooccurrence: Dict[str, Dict[str, int]] = {}
+    for track in tracks:
+        raw = getattr(track, "tags", None)
+        if not raw:
+            continue
+        track_tags = sorted({
+            t.strip().lower()
+            for t in str(raw).split(",")
+            if t.strip()
+        })
+        for tag_a in track_tags:
+            row = cooccurrence.setdefault(tag_a, {})
+            for tag_b in track_tags:
+                if tag_a != tag_b:
+                    row[tag_b] = row.get(tag_b, 0) + 1
+    return cooccurrence
+
+
 class MatchMatrix:
     """Stocke la matrice M[N, N] en RAM (float32) avec lookup O(1) (< 1 ms)."""
 
@@ -138,6 +155,7 @@ class MatchMatrix:
         self._id_to_idx: Dict[int, int] = {}
         self._tracks: List[object] = []
         self._signatures: Dict[int, tuple] = {}
+        self._tag_cooccurrence: Dict[str, Dict[str, int]] = {}
         self._matrix = np.zeros((0, 0), dtype=np.float32) if HAS_NUMPY else []
 
     @property
@@ -176,7 +194,27 @@ class MatchMatrix:
         self._tracks = new_tracks
         self._id_to_idx = new_id_to_idx
         self._signatures = new_signatures
+        self._tag_cooccurrence = _build_tag_cooccurrence(new_tracks)
         self._matrix = new_matrix
+
+    def get_related_tags(self, raw_tags: Optional[str], limit: int = 8) -> List[str]:
+        """Retourne les tags les plus associés aux tags donnés dans le catalogue actif."""
+        if not raw_tags or limit <= 0:
+            return []
+        seed_tags = [
+            t.strip().lower()
+            for t in str(raw_tags).split(",")
+            if t.strip()
+        ]
+        if not seed_tags:
+            return []
+        seed_set = set(seed_tags)
+        scores: Dict[str, int] = {}
+        for seed in seed_tags:
+            for neighbor, count in self._tag_cooccurrence.get(seed, {}).items():
+                if neighbor not in seed_set:
+                    scores[neighbor] = scores.get(neighbor, 0) + count
+        return sorted(scores, key=lambda tag: (-scores[tag], tag))[:limit]
 
     def matches_catalog(self, tracks: Sequence[object]) -> bool:
         """Indique si les pistes et attributs de compatibilité correspondent à la matrice."""

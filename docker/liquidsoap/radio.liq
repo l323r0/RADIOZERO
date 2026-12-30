@@ -235,6 +235,12 @@ radio = mksafe(radio)
 # ------------------------------------------------------------------------------
 # 4. SORTIES DE DIFFUSION (ICECAST OPUS NATIVE)
 # ------------------------------------------------------------------------------
+# Coupe le chaining Ogg (nouveau BOS/EOS) aux transitions : l'UI lit déjà les titres via /ws.
+icecast_radio = add(
+  normalize=false,
+  [blank(), metadata.map(update=false, fun (_) -> [], radio)]
+)
+
 output.icecast(
   %opus(
     bitrate=128,
@@ -250,5 +256,6 @@ output.icecast(
   description="Webradio stochastique haute fidélité",
   genre="Eclectic",
   url="https://radio.local",
-  radio
+  send_icy_metadata=false,
+  icecast_radio
 )

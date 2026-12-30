@@ -134,3 +134,15 @@ class PlayHistory(Base):
     played_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     target_energy = Column(Float, nullable=True)
     total_votes = Column(Integer, default=0)
+
+
+class TrackSuggestion(Base):
+    """Propositions de morceaux soumises par le public (validation manuelle dans /admin)."""
+    __tablename__ = "track_suggestions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    youtube_url = Column(Text, nullable=False)
+    youtube_video_id = Column(String(32), nullable=True)
+    tags = Column(String(255), nullable=True)
+    status = Column(String(20), default="pending", nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)

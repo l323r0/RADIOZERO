@@ -212,6 +212,9 @@ def test_match_matrix_detects_catalog_changes():
     assert matrix.matches_catalog([second, first])
     original_match = matrix.get(first.id, second.id)
 
+    second.energie = 1 if getattr(second, "energie", 3) != 1 else 5
+    assert matrix.matches_catalog([first, second])
+
     second.bpm = 180.0
     assert not matrix.matches_catalog([first, second])
     matrix.add_or_update(second)
@@ -223,6 +226,19 @@ def test_match_matrix_detects_catalog_changes():
     matrix.build([first, second, third])
     assert matrix.matches_catalog([first, second, third])
     assert not matrix.matches_catalog([first, second])
+
+    # Catalog co-occurrence for related tags
+    from types import SimpleNamespace
+    matrix.build([
+        SimpleNamespace(id=1, tags="jazz"),
+        SimpleNamespace(id=2, tags="rock"),
+        SimpleNamespace(id=3, tags="jazz, fusion"),
+        SimpleNamespace(id=4, tags="jazz, fusion, afro"),
+        SimpleNamespace(id=5, tags="jazz, dub"),
+    ])
+    assert matrix.get_related_tags("jazz", limit=5) == ["afro", "dub", "fusion"] or matrix.get_related_tags("jazz", limit=5)[0] == "fusion"
+    assert matrix.get_related_tags("jazz", limit=5) == ["fusion", "afro", "dub"]
+    assert matrix.get_related_tags(None) == []
 
     print("SUCCESS: La matrice détecte les changements de catalogue et de métadonnées.")
 
@@ -518,8 +534,8 @@ def test_real_backend_scoring_catalog_sync_and_votes():
             def __init__(self):
                 self.store = {
                     "current_track_id": "42",
-                    "vote:42:1.1.1.1": "5",
-                    "vote:42:2.2.2.2": "3",
+                    "vote_tags:42:1.1.1.1": "house,disco",
+                    "vote_tags:42:2.2.2.2": "house",
                 }
 
             async def get(self, key):
@@ -532,9 +548,11 @@ def test_real_backend_scoring_catalog_sync_and_votes():
                 return FakePipe(self.store, [])
 
         sess_votes = FakeSession([[history_row]])
-        asyncio.run(_consolidate_outgoing_votes(sess_votes, FakeRedis()))
+        target_energy, target_tags = asyncio.run(_consolidate_outgoing_votes(sess_votes, FakeRedis()))
         assert history_row.total_votes == 2
-        assert history_row.target_energy == 4.0
+        assert history_row.target_energy == 3.0
+        assert target_energy is None
+        assert target_tags == {"house", "disco"}
 
     print("SUCCESS: Anti-repetition artiste, catalog_sync (FX) et consolidation des votes valides.")
 
@@ -852,29 +870,24 @@ def test_votes_and_creneau_feed_selection_intent():
             now=now,
         )
         assert alpha == 0.7
-        assert target_energy == 11 / 3
+        assert target_energy is None
         assert target_tags == {"house", "disco", "rock"}
         assert slot_tags == {"jazz", "house"}
         assert history.total_votes == 0
 
+        # Legacy payloads containing energie are safely ignored; tags are preserved
         listener_input = VoteInput(energie=4, tags=["house", "disco", "jazz", "funk", "techno"])
         assert listener_input.tags == ["house", "disco", "jazz", "funk", "techno"]
-        for forbidden_energy in (1, 5):
-            try:
-                VoteInput(energie=forbidden_energy, tags=[])
-            except Exception:
-                pass
-            else:
-                raise AssertionError(f"energie={forbidden_energy} doit être refusé.")
+        assert not hasattr(listener_input, "energie")
 
-        audience_favorite = SimpleNamespace(energie=5, tags="house")
-        other_track = SimpleNamespace(energie=1, tags="rock")
+        audience_favorite = SimpleNamespace(tags="house")
+        other_track = SimpleNamespace(tags="rock")
         assert _blended_intent_score(
-            audience_favorite, 0.0, 5.0, None, None
-        ) > _blended_intent_score(other_track, 0.0, 5.0, None, None)
+            audience_favorite, 0.0, None, {"house"}, None
+        ) > _blended_intent_score(other_track, 0.0, None, {"house"}, None)
         assert _blended_intent_score(
-            other_track, 0.7, 5.0, None, {"rock"}
-        ) > _blended_intent_score(audience_favorite, 0.7, 5.0, None, {"rock"})
+            other_track, 0.7, None, {"house"}, {"rock"}
+        ) > _blended_intent_score(audience_favorite, 0.7, None, {"house"}, {"rock"})
 
         # Rare voted tag beyond TOP_K=40 by match score is still preserved for Beam Search
         from app.services.arc_engine import algo_prochain_son
@@ -1187,6 +1200,191 @@ def test_master_skip_delegates_track_selection_to_liquidsoap():
     print("SUCCESS: Le skip ne pré-sélectionne pas un titre et signale l'échec Liquidsoap.")
 
 
+def test_now_playing_musical_key():
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    from app.api.v1.radio import _display_musical_key, get_now_playing_data
+
+    cases = [
+        ("A minor", 0.9, "Am"),
+        ("C# major", 0.9, "C#"),
+        ("Bb minor", 0.9, "Bbm"),
+        (None, 0.9, None),
+        ("A minor", None, None),
+        ("A minor", 0.65, None),
+        ("A minor", float("nan"), None),
+        ("A minor", 1.1, None),
+        ("A unknown", 0.9, None),
+    ]
+    for key_note, key_strength, expected in cases:
+        track = SimpleNamespace(key_note=key_note, key_strength=key_strength)
+        assert _display_musical_key(track) == expected
+
+    async def verify():
+        track = SimpleNamespace(
+            id=42, titre="Live", artiste="A", style="Jazz", bpm=120.0,
+            tags="jazz", propose_par="Test", key_note="A minor", key_strength=0.9,
+        )
+        history_result = SimpleNamespace(all=lambda: [])
+        current_result = SimpleNamespace(scalars=lambda: SimpleNamespace(first=lambda: track))
+        session = SimpleNamespace(execute=AsyncMock(side_effect=[history_result, current_result]))
+        redis = SimpleNamespace(get=AsyncMock(return_value="42"))
+        with patch("app.api.v1.radio._load_live_metadata", new_callable=AsyncMock, return_value={}):
+            payload = await get_now_playing_data(session, redis)
+        assert payload["current"]["musical_key"] == "Am"
+
+    asyncio.run(verify())
+
+
+def test_youtube_suggestions_and_admin_queue():
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    from app.api.v1 import master, radio
+
+    # URL parsing & normalization
+    assert radio._parse_youtube_url("https://youtu.be/dQw4w9WgXcQ?si=abc") == (
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "dQw4w9WgXcQ",
+    )
+    assert radio._parse_youtube_url("https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RD") == (
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "dQw4w9WgXcQ",
+    )
+    assert radio._parse_youtube_url("https://www.youtube.com/shorts/dQw4w9WgXcQ") == (
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "dQw4w9WgXcQ",
+    )
+    for bad_url in (
+        "https://vimeo.com/123456789",
+        "javascript:alert(1)",
+        "https://www.youtube.com/watch?v=short",
+    ):
+        try:
+            radio._parse_youtube_url(bad_url)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"URL invalide acceptée : {bad_url}")
+
+    assert radio._normalize_suggestion_tags(" Jazz , dub , jazz ") == "jazz,dub"
+    assert radio._normalize_suggestion_tags("   ") is None
+
+    async def verify():
+        added = []
+
+        class FakeSuggestSession:
+            def add(self, obj):
+                added.append(obj)
+
+            async def commit(self):
+                return None
+
+            async def refresh(self, obj):
+                obj.id = 7
+
+        req = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), headers={})
+        res = await radio.submit_track_suggestion(
+            radio.TrackSuggestionInput(youtube_url="https://youtu.be/dQw4w9WgXcQ", tags="Jazz, Dub"),
+            req,
+            FakeSuggestSession(),
+            None,
+        )
+        assert res == {
+            "ok": True,
+            "id": 7,
+            "youtube_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "tags": "jazz,dub",
+        }
+        assert len(added) == 1 and added[0].status == "pending"
+
+        # Private admin routes reject invalid token
+        with patch.object(master.settings, "LIQUIDSOAP_API_TOKEN", "secret-token"):
+            try:
+                await master.list_suggestions(x_api_token="wrong", session=FakeSuggestSession())
+            except Exception as exc:
+                assert getattr(exc, "status_code", None) == 401
+            else:
+                raise AssertionError("GET /master/suggestions doit exiger le token admin.")
+
+    asyncio.run(verify())
+
+
+def test_public_conditional_skip():
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    from app.api.v1 import radio
+
+    assert radio._is_public_skip_eligible("rap, typebeat") is True
+    assert radio._is_public_skip_eligible("Jazz, Rap, TypeBeat") is True
+    assert radio._is_public_skip_eligible("rap") is False
+    assert radio._is_public_skip_eligible("typebeat") is False
+    assert radio._is_public_skip_eligible(None) is False
+
+    class LockRedis:
+        def __init__(self, current_id="42"):
+            self.store = {"current_track_id": current_id}
+
+        async def get(self, key):
+            return self.store.get(key)
+
+        async def set(self, key, val, ex=None, nx=False):
+            if nx and key in self.store:
+                return False
+            self.store[key] = val
+            return True
+
+        async def delete(self, key):
+            self.store.pop(key, None)
+            return 1
+
+    def make_session(track):
+        res = SimpleNamespace(scalars=lambda: SimpleNamespace(first=lambda: track))
+        return SimpleNamespace(execute=AsyncMock(return_value=res))
+
+    async def verify():
+        # Non-eligible track -> 403
+        non_eligible = SimpleNamespace(id=10, tags="rap,jazz")
+        try:
+            await radio.public_skip(make_session(non_eligible), LockRedis("10"))
+        except Exception as exc:
+            assert getattr(exc, "status_code", None) == 403
+        else:
+            raise AssertionError("Un morceau sans rap+typebeat doit être refusé en 403.")
+
+        # Eligible track -> 1st skip succeeds, 2nd simultaneous/chained skip blocked (429/409)
+        eligible = SimpleNamespace(id=42, tags="rap,typebeat")
+        r = LockRedis("42")
+        with patch("app.api.v1.master.execute_skip_with_fx", new_callable=AsyncMock, return_value={"status": "skip_requested"}) as skip_mock:
+            ok = await radio.public_skip(make_session(eligible), r)
+            assert ok == {"status": "skip_requested"}
+            assert skip_mock.await_count == 1
+
+            # Cooldown blocks chained skip
+            try:
+                await radio.public_skip(make_session(eligible), r)
+            except Exception as exc:
+                assert getattr(exc, "status_code", None) == 429
+            else:
+                raise AssertionError("Un skip en chaîne doit être bloqué en 429.")
+
+            # Even after cooldown expires, same track lock blocks duplicate skip on same track
+            r.store.pop("public_skip_cooldown", None)
+            try:
+                await radio.public_skip(make_session(eligible), r)
+            except Exception as exc:
+                assert getattr(exc, "status_code", None) == 409
+            else:
+                raise AssertionError("Un deuxième skip sur le même morceau doit être bloqué en 409.")
+
+    asyncio.run(verify())
+
+
 def test_live_metadata_and_vote_ws_broadcast():
     import asyncio
     import os
@@ -1272,7 +1470,8 @@ def test_live_metadata_and_vote_ws_broadcast():
         redis = FakeRedis()
         now = datetime.utcnow()
         track = SimpleNamespace(
-            id=42, titre="Live", artiste="A", style="Jazz", bpm=120.0, tags="jazz", propose_par="Test"
+            id=42, titre="Live", artiste="A", style="Jazz", bpm=120.0, tags="jazz",
+            propose_par="Test", key_note="A minor", key_strength=0.9,
         )
         creneau = SimpleNamespace(
             raison="Soirée Jazz",
@@ -1290,7 +1489,7 @@ def test_live_metadata_and_vote_ws_broadcast():
         with patch.object(votes.manager, "broadcast", side_effect=fake_broadcast):
             req_tag_only = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), cookies={"radio_sid": "s0"})
             tag_only_summary = await votes.submit_vote(
-                VoteInput(energie=None, tags=["jazz"]), req_tag_only, Response(), redis
+                VoteInput(tags=["jazz"]), req_tag_only, Response(), redis
             )
             assert tag_only_summary.target_energy is None
             assert tag_only_summary.total_votes == 1
@@ -1308,14 +1507,15 @@ def test_live_metadata_and_vote_ws_broadcast():
                 {"tag": "jazz", "count": 1},
                 {"tag": "techno", "count": 1},
             ],
-            "audience_energy_delta": 1.0,
-            "energy_up_count": 1,
+            "audience_energy_delta": None,
+            "energy_up_count": 0,
             "energy_down_count": 0,
             "arc_tags": ["jazz", "funk"],
             "projection_tags": ["house", "jazz", "techno"],
         }
 
         payload = await radio.get_now_playing_data(FakeSession([(track, now)], creneau=creneau), redis)
+        assert payload["current"]["musical_key"] == "Am"
         assert payload["votes_consideres"] == 2
         assert payload["arc_tags"] == ["jazz", "funk"]
         assert payload["audience_tags"] == ["house", "jazz", "techno"]
@@ -1324,9 +1524,9 @@ def test_live_metadata_and_vote_ws_broadcast():
             {"tag": "jazz", "count": 1},
             {"tag": "techno", "count": 1},
         ]
-        assert payload["energy_up_count"] == 1
+        assert payload["energy_up_count"] == 0
         assert payload["energy_down_count"] == 0
-        assert payload["audience_energy_delta"] == 1.0
+        assert payload["audience_energy_delta"] is None
         assert payload["projection_tags"] == ["house", "jazz", "techno"]
         assert payload["creneau_actif"] == {
             "actif": True,
@@ -1335,7 +1535,7 @@ def test_live_metadata_and_vote_ws_broadcast():
         }
 
         me = await votes.get_my_active_vote(req, redis)
-        assert me == {"energie": 4, "tags": ["house", "techno"], "ttl_sec": 600}
+        assert me == {"energie": None, "tags": ["house", "techno"], "ttl_sec": 600}
 
         with patch.object(votes.manager, "broadcast", side_effect=fake_broadcast):
             cleared = await votes.clear_my_active_vote(req, redis)
@@ -1343,47 +1543,40 @@ def test_live_metadata_and_vote_ws_broadcast():
         me_after = await votes.get_my_active_vote(req, redis)
         assert me_after == {"energie": None, "tags": [], "ttl_sec": 0}
 
-        # Relative energy: -1 (2) on track energie=5 resolves to 4, +1 (4) on energie=5 stays capped at 5
+        # Legacy active_vote_choice keys in Redis (from before energy-vote removal) are ignored
+        # and tag votes still persist across track changes (10-min TTL)
         rel_redis = FakeRedis()
         rel_redis.store["current_track_energie"] = "5"
+        rel_redis.store["active_vote_choice:legacy-only"] = "4"
+        rel_redis.sets[votes.ACTIVE_VOTERS_KEY] = {"legacy-only"}
         with patch.object(votes.manager, "broadcast", side_effect=fake_broadcast):
-            req_down = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), cookies={"radio_sid": "r-down"})
-            res_down = await votes.submit_vote(VoteInput(energie=2, tags=[]), req_down, Response(), rel_redis)
-            assert res_down.target_energy == 4.0
-
             req_up = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), cookies={"radio_sid": "r-up"})
-            res_up = await votes.submit_vote(VoteInput(energie=4, tags=[]), req_up, Response(), rel_redis)
-            assert res_up.target_energy == 4.5
-
-            # Changing from +1 (4) to -1 (2) must still be blocked with 409 even when capped at 5
-            try:
-                await votes.submit_vote(VoteInput(energie=2, tags=[]), req_up, Response(), rel_redis)
-            except Exception as exc:
-                assert getattr(exc, "status_code", None) == 409
-            else:
-                raise AssertionError("Le verrouillage après vote +1 plafonné à 5 doit bloquer -1.")
+            res_up = await votes.submit_vote(VoteInput(tags=["disco"]), req_up, Response(), rel_redis)
+            assert res_up.target_energy is None
+            assert res_up.total_votes == 1
+            assert "legacy-only" not in rel_redis.sets[votes.ACTIVE_VOTERS_KEY]
 
             # Vote persists across track changes (10-min TTL) even if track_id changes
             rel_redis.store["current_track_id"] = "99"
             persisted = await votes.submit_vote(
-                VoteInput(energie=None, tags=["house"], track_id=42), req_up, Response(), rel_redis
+                VoteInput(tags=["house"], track_id=42), req_up, Response(), rel_redis
             )
             assert persisted.track_id == 99
-            assert persisted.total_votes == 2
+            assert persisted.total_votes == 1
 
             # Rate-limit is isolated per session on shared IP
             ip_hash = votes._hash_ip_daily("127.0.0.1")
             rel_redis.store[f"rate_vote:{ip_hash}:r-up"] = votes.RATE_LIMIT_MAX_PER_MIN
             try:
-                await votes.submit_vote(VoteInput(energie=None, tags=["jazz"], track_id=99), req_up, Response(), rel_redis)
+                await votes.submit_vote(VoteInput(tags=["jazz"], track_id=99), req_up, Response(), rel_redis)
             except Exception as exc:
                 assert getattr(exc, "status_code", None) == 429
             else:
                 raise AssertionError("Une session dépassant RATE_LIMIT_MAX_PER_MIN doit être bloquée en 429.")
 
             other_same_ip = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), cookies={"radio_sid": "other-session"})
-            ok_other = await votes.submit_vote(VoteInput(energie=None, tags=["jazz"], track_id=99), other_same_ip, Response(), rel_redis)
-            assert ok_other.total_votes == 3
+            ok_other = await votes.submit_vote(VoteInput(tags=["jazz"], track_id=99), other_same_ip, Response(), rel_redis)
+            assert ok_other.total_votes == 2
 
             # Créneau UTC conversion and overlap guard
             from datetime import timezone
@@ -1463,12 +1656,6 @@ def test_live_metadata_and_vote_ws_broadcast():
             b3 = SimpleNamespace(tags="disco, funk, house")
             assert liquidsoap._compute_arc_projection_tags([b1, b2, b3]) == ["disco", "funk", "afro"]
 
-            # Tag update refreshes active_vote_choice TTL so energy and tags expire together
-            rel_redis.expired_calls = []
-            with patch.object(votes.manager, "broadcast", side_effect=fake_broadcast):
-                await votes.submit_vote(VoteInput(energie=None, tags=["disco"]), req_down, Response(), rel_redis)
-            assert ("active_vote_choice:r-down", votes.VOTE_TTL_SEC) in rel_redis.expired_calls
-
     asyncio.run(verify())
     print("SUCCESS: /now-playing et /ws exposent votes_consideres, projection_tags et creneau_actif.")
 
@@ -1487,4 +1674,7 @@ if __name__ == "__main__":
     test_arc_reselects_after_missing_first_track()
     test_arc_fallback_levels_match_spec()
     test_master_skip_delegates_track_selection_to_liquidsoap()
+    test_now_playing_musical_key()
+    test_youtube_suggestions_and_admin_queue()
+    test_public_conditional_skip()
     test_live_metadata_and_vote_ws_broadcast()

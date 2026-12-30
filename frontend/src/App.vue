@@ -22,24 +22,89 @@
       <header class="top-bar">
         <span class="brand">RADIO-ZERO</span>
         <div class="top-actions">
-          <button class="pill" @click="isEco = !isEco">
+          <button class="pill" @click="toggleEco">
             {{ isEco ? "FULL" : "ECO" }}
           </button>
           <button
             class="pill"
-            :class="{ active: activeDrawer === 'menu' }"
-            @click="activeDrawer = activeDrawer === 'menu' ? null : 'menu'"
+            :class="{ active: !isEco && activeDrawer === 'menu' }"
+            @click="toggleMenuDrawer"
+            :aria-expanded="!isEco && activeDrawer === 'menu'"
+            aria-controls="menu-panel"
           >
             MENU
           </button>
         </div>
       </header>
 
+      <section v-if="!isEco && activeDrawer === 'menu'" id="menu-panel" class="drawer menu-drawer">
+        <h3>Comment ça marche ?</h3>
+        <p class="menu-text">
+          Webradio participative 12h–00h : utilise <strong>INFLUENCER</strong> pour
+          proposer des tags.
+        </p>
+
+        <div class="menu-actions">
+          <button
+            type="button"
+            class="cloud-tag menu-action-btn"
+            :class="{ active: activeMenuPanel === 'suggest' }"
+            :aria-expanded="activeMenuPanel === 'suggest'"
+            @click="activeMenuPanel = activeMenuPanel === 'suggest' ? null : 'suggest'"
+          >
+            PROPOSER UN SON ?
+          </button>
+          <button
+            type="button"
+            class="cloud-tag menu-action-btn"
+            :class="{ active: activeMenuPanel === 'reserve' }"
+            :aria-expanded="activeMenuPanel === 'reserve'"
+            @click="activeMenuPanel = activeMenuPanel === 'reserve' ? null : 'reserve'"
+          >
+            RESERVER UN CRENEAU ?
+          </button>
+        </div>
+
+        <form v-if="activeMenuPanel === 'suggest'" class="suggest-form" @submit.prevent="submitSuggestion()">
+          <input
+            v-model="suggestionUrl"
+            type="url"
+            class="gate-input"
+            placeholder="LIEN YT"
+            required
+          />
+          <input
+            v-model="suggestionTags"
+            type="text"
+            class="gate-input"
+            placeholder="TAGS FACULTATIF"
+            maxlength="255"
+          />
+          <button
+            type="submit"
+            class="play-btn"
+            :disabled="suggestionSubmitting"
+          >
+            {{ suggestionSubmitting ? "ENVOI..." : "ENVOYER" }}
+          </button>
+        </form>
+        <p
+          v-if="activeMenuPanel === 'suggest' && suggestionFeedback"
+          class="feedback"
+          :class="{ 'feedback-ok': suggestionOk }"
+        >
+          {{ suggestionFeedback }}
+        </p>
+        <p v-if="activeMenuPanel === 'reserve'" class="menu-text menu-coming-soon">
+          A venir...
+        </p>
+      </section>
+
       <main class="center-stage">
         <p v-if="creneauLabel" class="creneau-banner">{{ creneauLabel }}</p>
 
         <h1 class="track-title">
-          {{ currentTrack?.titre || "EN ATTENTE DE FLUX" }}
+          {{ currentTrack?.titre || "EN ATTENTE DE FLUX" }}<span v-if="currentTrack?.musical_key" class="track-key"> ~ {{ currentTrack.musical_key }}</span>
         </h1>
         <p class="track-artist">{{ currentTrack?.artiste || "RADIO-ZERO" }}</p>
 
@@ -51,18 +116,30 @@
           PROPOSE PAR {{ contributorLabel }}
         </p>
 
-        <div v-if="totalVotes > 0 && (arcTrajectoryLine || publicVoteLine)" class="projection stage-projection">
-          <p v-if="arcTrajectoryLine" class="projection-line">{{ arcTrajectoryLine }}</p>
+        <div v-if="totalVotes > 0 && ((!isEco && arcTrajectoryLine) || publicVoteLine)" class="projection stage-projection">
+          <p v-if="!isEco && arcTrajectoryLine" class="projection-line">{{ arcTrajectoryLine }}</p>
           <p v-if="publicVoteLine" class="projection-line">{{ publicVoteLine }}</p>
         </div>
 
-        <button
-          class="play-btn"
-          :class="{ playing: isPlaying }"
-          @click="toggleAudio"
-        >
-          {{ audioStatusLabel }}
-        </button>
+        <div class="stage-actions">
+          <button
+            class="play-btn"
+            :class="{ playing: isPlaying }"
+            @click="toggleAudio"
+          >
+            {{ audioStatusLabel }}
+          </button>
+          <button
+            v-if="currentTrack?.can_public_skip"
+            type="button"
+            class="skip-public-btn"
+            :disabled="skipPending"
+            @click="triggerPublicSkip"
+          >
+            {{ skipPending ? "SKIP..." : "SKIP" }}
+          </button>
+        </div>
+        <p v-if="skipFeedback" class="feedback">{{ skipFeedback }}</p>
       </main>
 
       <footer v-if="!isEco" class="bottom-bar">
@@ -84,14 +161,6 @@
         </button>
       </footer>
 
-      <section v-if="activeDrawer === 'menu'" class="drawer">
-        <h3>Comment ça marche ?</h3>
-        <p class="menu-text">
-          Webradio participative 12h–00h : utilise <strong>INFLUENCER</strong> pour
-          voter sur l'énergie (-1 ou +1, une fois par titre) et proposer des tags.
-        </p>
-      </section>
-
       <section v-if="!isEco && activeDrawer === 'history'" class="drawer">
         <ul class="history-list">
           <li v-for="(item, idx) in history" :key="idx">
@@ -102,30 +171,6 @@
       </section>
 
       <section v-if="!isEco && activeDrawer === 'influence'" class="drawer">
-        <div class="energy-control">
-          <span class="energy-label">Énergie</span>
-          <div class="energy-stepper">
-            <button
-              type="button"
-              class="energy-btn"
-              :class="{ locked: voteEnergy === 2, 'locked-other': voteEnergy === 4 }"
-              :disabled="voteEnergy !== 3"
-              @click="adjustEnergy(-1)"
-            >
-              -1
-            </button>
-            <button
-              type="button"
-              class="energy-btn"
-              :class="{ locked: voteEnergy === 4, 'locked-other': voteEnergy === 2 }"
-              :disabled="voteEnergy !== 3"
-              @click="adjustEnergy(1)"
-            >
-              +1
-            </button>
-          </div>
-        </div>
-
         <div class="tag-cloud">
           <button
             v-for="tag in displayedInfluenceTags"
@@ -164,7 +209,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AdminConsole from "./components/AdminConsole.vue";
 
 const apiBase = import.meta.env.VITE_API_URL || "/api/v1";
@@ -192,15 +237,24 @@ const STREAM_RECONNECT_BASE_MS = 1000;
 const STREAM_RECONNECT_MAX_MS = 15000;
 const STREAM_STALL_GRACE_MS = 7000;
 let streamReconnectTimer = null;
+let volumeFadeTimer = null;
 const streamReconnectAttempts = ref(0);
 let wantsAudioPlayback = false;
 
-const voteEnergy = ref(3);
 const selectedTags = ref([]);
 const showAllTags = ref(false);
 const totalVotes = ref(0);
 const voteFeedback = ref("");
 const voteRemainingSec = ref(0);
+
+const activeMenuPanel = ref(null);
+const suggestionUrl = ref("");
+const suggestionTags = ref("");
+const suggestionSubmitting = ref(false);
+const suggestionFeedback = ref("");
+const suggestionOk = ref(false);
+const skipPending = ref(false);
+const skipFeedback = ref("");
 
 const canonicalTags = [
   "afro",
@@ -245,29 +299,22 @@ const contributorLabel = computed(() => {
 
 const projectionTags = ref([]);
 const arcTags = ref([]);
+const relatedTags = ref([]);
 const audienceTags = ref([]);
 const audienceTagCounts = ref([]);
-const energyUpCount = ref(0);
-const energyDownCount = ref(0);
 
 const displayedInfluenceTags = computed(() => {
-  if (showAllTags.value) return canonicalTags;
-  const prioritized = [];
+  const ordered = [];
   const addUnique = (tag) => {
     const normalized = String(tag || "").trim().toLowerCase();
-    if (canonicalTags.includes(normalized) && !prioritized.includes(normalized)) {
-      prioritized.push(normalized);
+    if (canonicalTags.includes(normalized) && !ordered.includes(normalized)) {
+      ordered.push(normalized);
     }
   };
   for (const tag of visibleTags.value) addUnique(tag);
-  for (const tag of selectedTags.value) addUnique(tag);
-  for (const tag of audienceTags.value) addUnique(tag);
-  for (const tag of arcTags.value) addUnique(tag);
-  for (const tag of canonicalTags) {
-    if (prioritized.length >= 8) break;
-    addUnique(tag);
-  }
-  return prioritized;
+  for (const tag of relatedTags.value) addUnique(tag);
+  for (const tag of canonicalTags) addUnique(tag);
+  return showAllTags.value ? ordered : ordered.slice(0, 8);
 });
 
 const arcTrajectoryLine = computed(() => {
@@ -286,12 +333,6 @@ const publicVoteLine = computed(() => {
     for (const tag of audienceTags.value) {
       parts.push(tag);
     }
-  }
-  if (energyUpCount.value > 0) {
-    parts.push(energyUpCount.value > 1 ? `+1 x${energyUpCount.value}` : "+1");
-  }
-  if (energyDownCount.value > 0) {
-    parts.push(energyDownCount.value > 1 ? `-1 x${energyDownCount.value}` : "-1");
   }
   return parts.length ? `VOTE : ${parts.join(" · ")}` : "";
 });
@@ -312,6 +353,29 @@ let isUnmounting = false;
 function freshStreamUrl() {
   const separator = streamUrl.includes("?") ? "&" : "?";
   return `${streamUrl}${separator}t=${Date.now()}`;
+}
+
+function toggleEco() {
+  isEco.value = !isEco.value;
+  if (isEco.value) {
+    activeDrawer.value = null;
+    activeMenuPanel.value = null;
+  }
+}
+
+watch(activeDrawer, (next) => {
+  if (next !== "menu") {
+    activeMenuPanel.value = null;
+  }
+});
+
+function toggleMenuDrawer() {
+  if (isEco.value) {
+    isEco.value = false;
+    activeDrawer.value = "menu";
+    return;
+  }
+  activeDrawer.value = activeDrawer.value === "menu" ? null : "menu";
 }
 
 function toggleAudio() {
@@ -379,26 +443,94 @@ function handleAudioBuffering() {
   );
 }
 
+function clearVolumeFade() {
+  if (volumeFadeTimer !== null) {
+    clearInterval(volumeFadeTimer);
+    volumeFadeTimer = null;
+  }
+}
+
+function fadeInAudio(durationMs = 250) {
+  const audio = audioEl.value;
+  if (!audio) return;
+  clearVolumeFade();
+  const start = performance.now();
+  try {
+    audio.volume = 0;
+  } catch {
+    return;
+  }
+  volumeFadeTimer = setInterval(() => {
+    const progress = Math.min(1, (performance.now() - start) / durationMs);
+    try {
+      audio.volume = progress;
+    } catch {
+      clearVolumeFade();
+      return;
+    }
+    if (progress >= 1) {
+      clearVolumeFade();
+    }
+  }, 25);
+}
+
+function syncMediaSession(state = null) {
+  if (!("mediaSession" in navigator)) return;
+  const track = currentTrack.value;
+  if (track && typeof MediaMetadata !== "undefined") {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: track.titre || "RADIO-ZERO",
+      artist: track.artiste || "RADIO-ZERO",
+      album: "RADIO-ZERO",
+    });
+  }
+  if (state) {
+    navigator.mediaSession.playbackState = state;
+  }
+}
+
+function setupMediaSessionHandlers() {
+  if (!("mediaSession" in navigator)) return;
+  try {
+    navigator.mediaSession.setActionHandler("play", () => {
+      if (!wantsAudioPlayback) toggleAudio();
+    });
+    navigator.mediaSession.setActionHandler("pause", () => {
+      if (wantsAudioPlayback) toggleAudio();
+    });
+  } catch {
+    // certains navigateurs n'acceptent pas tous les handlers
+  }
+}
+
 function handleAudioFailure() {
   scheduleStreamReconnect();
 }
 
 function handleAudioPlaying() {
+  const wasReconnecting = streamReconnectAttempts.value > 0;
   clearStreamReconnect();
   streamReconnectAttempts.value = 0;
   isConnecting.value = false;
   isPlaying.value = true;
+  if (wasReconnecting) {
+    fadeInAudio(250);
+  } else if (audioEl.value) {
+    clearVolumeFade();
+    try {
+      audioEl.value.volume = 1;
+    } catch {
+      // ignore read-only volume (iOS)
+    }
+  }
+  syncMediaSession("playing");
 }
 
 function handleAudioPause() {
+  clearVolumeFade();
   isPlaying.value = false;
   if (!wantsAudioPlayback) isConnecting.value = false;
-}
-
-function adjustEnergy(delta) {
-  if (voteEnergy.value !== 3) return;
-  voteEnergy.value = delta < 0 ? 2 : 4;
-  scheduleVote();
+  syncMediaSession("paused");
 }
 
 function toggleTag(tag) {
@@ -426,7 +558,6 @@ function scheduleVoteExpiration(ttlSec = 600) {
     } else {
       clearInterval(voteTtlTimer);
       voteRemainingSec.value = 0;
-      voteEnergy.value = 3;
       selectedTags.value = [];
       voteFeedback.value = "";
     }
@@ -439,13 +570,11 @@ async function fetchMyVote() {
     if (!res.ok) return;
     const data = await res.json();
     if (data.ttl_sec > 0) {
-      voteEnergy.value = data.energie === 2 || data.energie === 4 ? data.energie : 3;
       selectedTags.value = Array.isArray(data.tags) ? data.tags : [];
       scheduleVoteExpiration(data.ttl_sec);
     } else {
       clearInterval(voteTtlTimer);
       voteRemainingSec.value = 0;
-      voteEnergy.value = 3;
       selectedTags.value = [];
     }
   } catch {
@@ -454,40 +583,29 @@ async function fetchMyVote() {
 }
 
 async function sendVote() {
-  const sentEnergy = voteEnergy.value;
   try {
     const res = await fetch(`${apiBase}/votes`, {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        energie: sentEnergy === 3 ? null : sentEnergy,
         tags: selectedTags.value,
         track_id: currentTrack.value?.id ?? null,
       }),
     });
     if (!res.ok) {
-      if (res.status === 409) {
-        fetchMyVote();
-        fetchNowPlaying();
-      } else if (sentEnergy !== 3) {
-        voteEnergy.value = 3;
-      }
       throw new Error(`HTTP ${res.status}`);
     }
     const data = await res.json();
     totalVotes.value = data.total_votes ?? 0;
     voteFeedback.value = "";
-    if (sentEnergy !== 3 || selectedTags.value.length > 0) {
+    if (selectedTags.value.length > 0) {
       scheduleVoteExpiration(600);
     } else {
       clearInterval(voteTtlTimer);
       voteRemainingSec.value = 0;
     }
   } catch (err) {
-    if (!(err instanceof Error && err.message.startsWith("HTTP ")) && sentEnergy !== 3) {
-      voteEnergy.value = 3;
-    }
     voteFeedback.value = `Erreur vote : ${err.message}`;
   }
 }
@@ -499,6 +617,54 @@ async function fetchNowPlaying() {
     applyPayload(await res.json());
   } catch {
     // silence
+  }
+}
+
+async function submitSuggestion() {
+  const url = suggestionUrl.value.trim();
+  if (!url || suggestionSubmitting.value) return;
+  suggestionSubmitting.value = true;
+  suggestionFeedback.value = "";
+  suggestionOk.value = false;
+  try {
+    const res = await fetch(`${apiBase}/suggestions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        youtube_url: url,
+        tags: suggestionTags.value.trim() || null,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.detail || `HTTP ${res.status}`);
+    }
+    suggestionUrl.value = "";
+    suggestionTags.value = "";
+    suggestionOk.value = true;
+    suggestionFeedback.value = "Proposition enregistrée pour validation.";
+  } catch (err) {
+    suggestionOk.value = false;
+    suggestionFeedback.value = `Erreur proposition : ${err.message}`;
+  } finally {
+    suggestionSubmitting.value = false;
+  }
+}
+
+async function triggerPublicSkip() {
+  if (!currentTrack.value?.can_public_skip || skipPending.value) return;
+  skipPending.value = true;
+  skipFeedback.value = "";
+  try {
+    const res = await fetch(`${apiBase}/skip`, { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.detail || `HTTP ${res.status}`);
+    }
+  } catch (err) {
+    skipFeedback.value = `Skip impossible : ${err.message}`;
+  } finally {
+    skipPending.value = false;
   }
 }
 
@@ -538,19 +704,20 @@ function applyPayload(data) {
   const next = data.current || data.track || null;
   if (next && next.id !== currentTrack.value?.id) {
     voteFeedback.value = "";
+    skipFeedback.value = "";
   }
-  if (next) currentTrack.value = next;
+  if (next) {
+    currentTrack.value = next;
+    syncMediaSession();
+  }
   if (data.history || data.previous)
     history.value = data.history || data.previous;
   if (Array.isArray(data.projection_tags)) projectionTags.value = data.projection_tags;
   if (Array.isArray(data.arc_tags)) arcTags.value = data.arc_tags;
+  if (Array.isArray(data.related_tags)) relatedTags.value = data.related_tags;
   if (Array.isArray(data.audience_tags)) audienceTags.value = data.audience_tags;
   if (Array.isArray(data.audience_tag_counts))
     audienceTagCounts.value = data.audience_tag_counts;
-  if (typeof data.energy_up_count === "number")
-    energyUpCount.value = data.energy_up_count;
-  if (typeof data.energy_down_count === "number")
-    energyDownCount.value = data.energy_down_count;
   if (typeof data.votes_consideres === "number")
     totalVotes.value = data.votes_consideres;
   if (data.creneau_actif?.actif) {
@@ -581,6 +748,7 @@ function handleNetworkOnline() {
 let pollTicks = 0;
 
 function startRadioLoop() {
+  setupMediaSessionHandlers();
   fetchNowPlaying();
   fetchMyVote();
   connectWs();
@@ -662,6 +830,7 @@ onBeforeUnmount(() => {
   clearInterval(voteTtlTimer);
   wantsAudioPlayback = false;
   clearStreamReconnect();
+  clearVolumeFade();
   audioEl.value?.pause();
   if (ws) ws.close();
 });
@@ -776,6 +945,14 @@ onBeforeUnmount(() => {
   text-transform: uppercase;
   overflow-wrap: anywhere;
 }
+.track-key {
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+  text-transform: none;
+  white-space: nowrap;
+}
 .track-artist {
   font-family:
     system-ui,
@@ -819,6 +996,38 @@ onBeforeUnmount(() => {
   border-color: #e02418;
   color: #000000;
 }
+.stage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: stretch;
+  margin-top: 0.5rem;
+}
+.stage-actions .play-btn {
+  margin-top: 0;
+}
+.skip-public-btn {
+  border: 2px solid #e02418;
+  border-radius: 0;
+  padding: 1rem 1.75rem;
+  background: #000000;
+  color: #e02418;
+  font-family: inherit;
+  font-size: clamp(1.05rem, 2.2vw, 1.18rem);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.skip-public-btn:hover:not(:disabled),
+.skip-public-btn:active:not(:disabled) {
+  background: #e02418;
+  color: #000000;
+}
+.skip-public-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 .gate-form {
   display: flex;
   flex-wrap: wrap;
@@ -851,6 +1060,9 @@ onBeforeUnmount(() => {
   padding: clamp(1.1rem, 3vw, 1.75rem);
   overflow-wrap: anywhere;
 }
+.menu-drawer {
+  margin-top: clamp(0.9rem, 3vw, 1.5rem);
+}
 .drawer h3 {
   margin: 0 0 1.15rem;
   font-size: clamp(1.1rem, 2.4vw, 1.32rem);
@@ -864,59 +1076,31 @@ onBeforeUnmount(() => {
   line-height: 1.55;
   margin: 0;
 }
-.energy-control {
+.menu-actions {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
   flex-wrap: wrap;
-  margin-bottom: 1.25rem;
+  gap: 0.75rem;
+  margin-top: 1.25rem;
 }
-.energy-label {
-  font-size: clamp(1.02rem, 2.2vw, 1.18rem);
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+.menu-action-btn.active {
+  background: #f4e4c1;
+  color: #000000;
 }
-.energy-stepper {
+.menu-coming-soon {
+  margin-top: 1rem;
+}
+.suggest-form {
   display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1rem;
   align-items: stretch;
-  border: 1px solid #f4e4c1;
 }
-.energy-btn {
-  min-width: 60px;
-  min-height: 46px;
-  padding: 0.6rem 1.1rem;
-  border: none;
-  border-radius: 0;
-  background: #000000;
+.suggest-form .play-btn {
+  margin-top: 0;
+}
+.feedback-ok {
   color: #f4e4c1;
-  font-family: inherit;
-  font-size: clamp(1.02rem, 2.2vw, 1.18rem);
-  font-weight: 800;
-  cursor: pointer;
-}
-.energy-btn:hover:not(:disabled),
-.energy-btn:active:not(:disabled) {
-  background: #e02418;
-  color: #000000;
-}
-.energy-btn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-.energy-btn.locked:disabled {
-  background: #e02418;
-  color: #000000;
-  opacity: 1;
-}
-.energy-btn.locked-other:disabled {
-  background: #000000;
-  color: #e02418;
-  opacity: 0.55;
-}
-.energy-btn + .energy-btn {
-  border-left: 1px solid #f4e4c1;
 }
 .tag-cloud {
   display: flex;
@@ -990,7 +1174,8 @@ onBeforeUnmount(() => {
   .top-actions .pill:first-child {
     border-left: none;
   }
-  .play-btn {
+  .play-btn,
+  .skip-public-btn {
     width: 100%;
     text-align: center;
   }

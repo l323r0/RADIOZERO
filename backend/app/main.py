@@ -6,7 +6,7 @@ from sqlalchemy import select
 from app.api.v1 import creneaux, liquidsoap, master, radio, votes, websockets
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, engine, redis_client
-from app.models.track import Track
+from app.models.track import Track, TrackSuggestion
 from app.services.catalog_sync import sync_catalog_availability
 from app.services.match_matrix import match_matrix
 
@@ -28,6 +28,8 @@ async def lifespan(app: FastAPI):
     # Démarrage : audit de disponibilité des sons + construction matrice M[N, N]
     logger.info("[Startup] Démarrage de l'API RADIO - Audit du catalogue et matrice M[N, N]...")
     try:
+        async with engine.begin() as conn:
+            await conn.run_sync(lambda sync_conn: TrackSuggestion.__table__.create(sync_conn, checkfirst=True))
         async with AsyncSessionLocal() as session:
             stats = await sync_catalog_availability(session)
             app.state.catalog_stats = stats

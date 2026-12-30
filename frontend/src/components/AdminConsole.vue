@@ -18,6 +18,27 @@
 
     <div class="row">
       <button class="skip-btn" @click="triggerSkip">SKIP IMMEDIAT</button>
+      <button @click="loadSuggestions">Propositions ({{ suggestions.length }})</button>
+    </div>
+
+    <div v-if="suggestions.length" class="suggestions-box">
+      <h3>Propositions YouTube (privé)</h3>
+      <ul class="suggestions-list">
+        <li v-for="item in suggestions" :key="item.id" class="suggestion-item">
+          <div class="suggestion-meta">
+            <a :href="item.youtube_url" target="_blank" rel="noopener noreferrer">
+              {{ item.youtube_url }}
+            </a>
+            <span v-if="item.tags" class="suggestion-tags"> · {{ item.tags }}</span>
+            <span class="suggestion-status"> [{{ item.status }}]</span>
+          </div>
+          <div class="suggestion-actions">
+            <button @click="setSuggestionStatus(item.id, 'approved')">Valider</button>
+            <button @click="setSuggestionStatus(item.id, 'rejected')">Refuser</button>
+            <button @click="removeSuggestion(item.id)">Supprimer</button>
+          </div>
+        </li>
+      </ul>
     </div>
 
     <p v-if="message" class="msg">{{ message }}</p>
@@ -29,6 +50,7 @@ import { ref } from 'vue'
 
 const token = ref(localStorage.getItem('radio_master_token') || '')
 const status = ref(null)
+const suggestions = ref([])
 const message = ref('')
 
 const apiBase = import.meta.env.VITE_API_URL || '/api/v1'
@@ -47,8 +69,48 @@ async function loadStatus() {
     const res = await fetch(`${apiBase}/master/status`, { headers: headers() })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     status.value = await res.json()
+    await loadSuggestions()
   } catch (err) {
     message.value = `Erreur état : ${err.message}`
+  }
+}
+
+async function loadSuggestions() {
+  try {
+    const res = await fetch(`${apiBase}/master/suggestions`, { headers: headers() })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    suggestions.value = await res.json()
+  } catch (err) {
+    message.value = `Erreur propositions : ${err.message}`
+  }
+}
+
+async function setSuggestionStatus(id, nextStatus) {
+  message.value = ''
+  try {
+    const res = await fetch(`${apiBase}/master/suggestions/${id}`, {
+      method: 'PATCH',
+      headers: headers(),
+      body: JSON.stringify({ status: nextStatus }),
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    await loadSuggestions()
+  } catch (err) {
+    message.value = `Erreur mise à jour : ${err.message}`
+  }
+}
+
+async function removeSuggestion(id) {
+  message.value = ''
+  try {
+    const res = await fetch(`${apiBase}/master/suggestions/${id}`, {
+      method: 'DELETE',
+      headers: headers(),
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    await loadSuggestions()
+  } catch (err) {
+    message.value = `Erreur suppression : ${err.message}`
   }
 }
 
@@ -130,5 +192,41 @@ button {
   font-size: 0.85rem;
   color: #e02418;
   margin-top: 0.5rem;
+}
+.suggestions-box {
+  margin-top: 1rem;
+  border-top: 1px solid #f4e4c1;
+  padding-top: 0.75rem;
+}
+.suggestions-box h3 {
+  margin: 0 0 0.6rem;
+  font-size: 0.85rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.suggestions-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.suggestion-item {
+  border: 1px solid #f4e4c1;
+  padding: 0.6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  font-size: 0.8rem;
+}
+.suggestion-meta a {
+  color: #f4e4c1;
+  word-break: break-all;
+}
+.suggestion-actions {
+  display: flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
 }
 </style>

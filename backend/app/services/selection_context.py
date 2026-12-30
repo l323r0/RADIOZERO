@@ -57,8 +57,9 @@ async def read_active_vote_breakdown(
     base_energy: Optional[int] = None,
 ) -> Tuple[List[int], List[dict], List[int], int]:
     """
-    Lit les votes actifs (TTL 10 min) depuis Redis avec les comptes par tag.
-    Retourne (energies_absolues, [{"tag": str, "count": int}], deltas_bruts, voter_count).
+    Lit les votes par tags actifs (TTL 10 min) depuis Redis avec les comptes par tag.
+    Ignore les anciens votes énergie éventuellement encore présents en Redis.
+    Retourne ([], [{"tag": str, "count": int}], [], voter_count).
     """
     voter_ids = await redis.smembers(ACTIVE_VOTERS_KEY)
     if not voter_ids:
@@ -67,41 +68,25 @@ async def read_active_vote_breakdown(
     voter_list = list(voter_ids)
     pipe = redis.pipeline()
     for sid in voter_list:
-        pipe.get(f"active_vote_choice:{sid}")
         pipe.get(f"active_vote_tags:{sid}")
     values = await pipe.execute()
 
-    energies: List[int] = []
-    deltas: List[int] = []
     tag_counts = {}
     voter_count = 0
     expired_sids = []
 
     for index, sid in enumerate(voter_list):
-        choice_raw = values[index * 2]
-        raw_tags = values[index * 2 + 1]
-        has_energy = choice_raw is not None
+        raw_tags = values[index]
         session_tags = [
             tag.strip().lower()
             for tag in str(raw_tags or "").split(",")
             if tag.strip()
         ]
-        if not has_energy and not session_tags:
+        if not session_tags:
             expired_sids.append(sid)
             continue
 
         voter_count += 1
-        if has_energy:
-            choice = int(choice_raw)
-            if choice in (2, 4):
-                delta = -1 if choice == 2 else 1
-                deltas.append(delta)
-                if base_energy is not None and 1 <= base_energy <= 5:
-                    energies.append(max(1, min(5, base_energy + delta)))
-                else:
-                    energies.append(choice)
-            else:
-                energies.append(choice)
         for tag in session_tags:
             tag_counts[tag] = tag_counts.get(tag, 0) + 1
 
@@ -113,7 +98,7 @@ async def read_active_vote_breakdown(
 
     sorted_tags = sorted(tag_counts, key=lambda tag: (-tag_counts[tag], tag))[:3]
     tag_items = [{"tag": tag, "count": tag_counts[tag]} for tag in sorted_tags]
-    return energies, tag_items, deltas, voter_count
+    return [], tag_items, [], voter_count
 
 
 async def read_active_votes_from_redis(
@@ -121,8 +106,8 @@ async def read_active_votes_from_redis(
     base_energy: Optional[int] = None,
 ) -> Tuple[List[int], List[str], List[int], int]:
     """
-    Lit les votes actifs (TTL 10 min) depuis Redis.
-    Retourne (energies_absolues, top_tags, deltas_bruts, voter_count).
+    Lit les votes par tags actifs (TTL 10 min) depuis Redis.
+    Retourne ([], top_tags, [], voter_count).
     """
     energies, tag_items, deltas, voter_count = await read_active_vote_breakdown(
         redis, base_energy=base_energy
@@ -134,38 +119,32 @@ async def read_track_votes_from_redis(
     redis,
     track_id: int,
 ) -> Tuple[List[int], List[str], int]:
-    """Lit les votes énergie et tags d'une piste depuis Redis : (energies, top_tags, voter_count)."""
+    """Lit les votes par tags d'une piste depuis Redis : ([], top_tags, voter_count)."""
     voter_ids = await redis.smembers(f"track_votes:{track_id}")
     if not voter_ids:
         return [], [], 0
 
     pipe = redis.pipeline()
     for voter_id in voter_ids:
-        pipe.get(f"vote:{track_id}:{voter_id}")
         pipe.get(f"vote_tags:{track_id}:{voter_id}")
     values = await pipe.execute()
 
-    energies: List[int] = []
     tag_counts = {}
     voter_count = 0
     for index in range(len(voter_ids)):
-        energy = values[index * 2]
-        raw_tags = values[index * 2 + 1]
-        has_energy = energy is not None
+        raw_tags = values[index]
         session_tags = [
             tag.strip().lower()
             for tag in str(raw_tags or "").split(",")
             if tag.strip()
         ]
-        if has_energy:
-            energies.append(int(energy))
         for tag in session_tags:
             tag_counts[tag] = tag_counts.get(tag, 0) + 1
-        if has_energy or session_tags:
+        if session_tags:
             voter_count += 1
 
     top_tags = sorted(tag_counts, key=lambda tag: (-tag_counts[tag], tag))[:3]
-    return energies, top_tags, voter_count
+    return [], top_tags, voter_count
 
 
 async def _consolidate_current_votes(
@@ -173,11 +152,10 @@ async def _consolidate_current_votes(
     redis,
     track_id: int,
 ) -> Tuple[Optional[float], Set[str]]:
-    energies, top_tags, voter_count = await read_track_votes_from_redis(redis, track_id)
+    _energies, top_tags, voter_count = await read_track_votes_from_redis(redis, track_id)
     if voter_count == 0:
         return None, set()
 
-    target_energy = sum(energies) / len(energies) if energies else None
     target_tags = set(top_tags)
     history_result = await session.execute(
         select(PlayHistory)
@@ -187,43 +165,29 @@ async def _consolidate_current_votes(
     )
     history_entry = history_result.scalars().first()
     if history_entry:
-        if target_energy is not None:
-            history_entry.target_energy = round(target_energy, 2)
         history_entry.total_votes = voter_count
         session.add(history_entry)
 
-    return target_energy, target_tags
+    return None, target_tags
 
 
 async def read_current_vote_intent(redis) -> Tuple[Optional[float], Union[Set[str], Dict[str, float]]]:
-    """Lit l'intention de vote courante depuis Redis (votes actifs 10 min, sinon repli par piste) sans écriture SQL."""
+    """Lit l'intention de vote courante depuis Redis (votes par tags actifs 10 min, sinon repli par piste) sans écriture SQL."""
     try:
-        current_energy_raw = await redis.get("current_track_energie")
-        base_energy = None
-        if current_energy_raw is not None:
-            try:
-                base_energy = int(float(current_energy_raw))
-            except (TypeError, ValueError):
-                base_energy = None
-
-        energies, tag_items, _deltas, voter_count = await read_active_vote_breakdown(
-            redis, base_energy=base_energy
-        )
+        _energies, tag_items, _deltas, voter_count = await read_active_vote_breakdown(redis)
         if voter_count > 0:
-            target_energy = sum(energies) / len(energies) if energies else None
             tag_weights = {item["tag"]: float(item["count"]) for item in tag_items}
-            return target_energy, tag_weights
+            return None, tag_weights
 
         current_track_id = await redis.get("current_track_id")
         if not current_track_id:
             return None, set()
-        energies, top_tags, voter_count = await read_track_votes_from_redis(
+        _energies, top_tags, voter_count = await read_track_votes_from_redis(
             redis, int(current_track_id)
         )
         if voter_count == 0:
             return None, set()
-        target_energy = sum(energies) / len(energies) if energies else None
-        return target_energy, set(top_tags)
+        return None, set(top_tags)
     except Exception as err:
         logger.warning("[Sélection] Lecture des votes ignorée : %s", err)
         return None, set()
@@ -234,7 +198,7 @@ async def get_selection_context(
     redis,
     now: Optional[datetime] = None,
 ) -> Tuple[float, Optional[float], Union[Set[str], Dict[str, float]], Set[str]]:
-    """Retourne (alpha, énergie public, tags public, tags créneau)."""
+    """Retourne (alpha, None, tags public, tags créneau)."""
     now = now or datetime.utcnow()
     target_energy, target_tags = await read_current_vote_intent(redis)
     creneau = await get_active_creneau(session, now)
@@ -256,19 +220,9 @@ async def consolidate_outgoing_votes(
         if not current_track_id:
             return None, set()
         track_id = int(current_track_id)
-        current_energy_raw = await redis.get("current_track_energie")
-        base_energy = None
-        if current_energy_raw is not None:
-            try:
-                base_energy = int(float(current_energy_raw))
-            except (TypeError, ValueError):
-                base_energy = None
 
-        energies, top_tags, _deltas, voter_count = await read_active_votes_from_redis(
-            redis, base_energy=base_energy
-        )
+        _energies, top_tags, _deltas, voter_count = await read_active_votes_from_redis(redis)
         if voter_count > 0:
-            target_energy = sum(energies) / len(energies) if energies else None
             history_result = await session.execute(
                 select(PlayHistory)
                 .where(PlayHistory.track_id == track_id)
@@ -277,11 +231,9 @@ async def consolidate_outgoing_votes(
             )
             history_entry = history_result.scalars().first()
             if history_entry:
-                if target_energy is not None:
-                    history_entry.target_energy = round(target_energy, 2)
                 history_entry.total_votes = voter_count
                 session.add(history_entry)
-            return target_energy, set(top_tags)
+            return None, set(top_tags)
 
         return await _consolidate_current_votes(session, redis, track_id)
     except Exception as err:

@@ -29,9 +29,12 @@ flowchart LR
 
 ## Fonctionnement Bêta 2.0
 
-- **Sélection (`Arc X=3`)** : Beam Search (`X=3`, `W=8`) + matrice `M[N,N]` + exclusion du dernier titre (`/next` sans écriture SQL).
-- **Votes (TTL 10 min)** : cookie `HttpOnly` (`radio_sid`), énergie `-1`/`+1` relative au titre en cours (verrouillée 10 min), tags illimités modifiables, affichage `TRAJECTOIRE` (`[B1,B2,B3]`) + `VOTE : tag xN · +1`.
+- **Sélection (`Arc X=3`)** : Beam Search (`X=3`, `W=8`) + matrice `M[N,N]` (BPM, Camelot, style, danceabilité et bordures audio, sans énergie) + exclusion du dernier titre (`/next` sans écriture SQL).
+- **Votes (TTL 10 min)** : cookie `HttpOnly` (`radio_sid`), tags illimités modifiables (sans vote d'énergie), priorisation des tags connexes du catalogue dans `INFLUENCER` (avec accès complet `+ TOUS LES TAGS`), affichage `TRAJECTOIRE` (`[B1,B2,B3]`) + `VOTE : tag xN`.
+- **Propositions YouTube** : formulaire dans `MENU` (lien YouTube + tags facultatifs), file privée dans `/admin` sans téléchargement automatique.
+- **Skip public conditionnel** : `POST /api/v1/skip` accessible au public uniquement lorsque le morceau actif possède à la fois `rap` et `typebeat` (verrou par morceau + cooldown anti-chaîne) ; `/master/skip` reste réservé à `/admin`.
 - **Transitions DJ** : durée `0.8–2.5 s`, Bass Swap `320 Hz`, fondus asymétriques, règles `intro_calme`, `anti_galop` (+ écho), `mix_dj` (BPM/Camelot), genre (`acoustique` / `club`), `liq_cue_out`.
+- **Tonalité affichée** : note majeure (`A`) ou mineure (`Am`), uniquement si elle est renseignée et que sa confiance dépasse le seuil utilisé pour la compatibilité harmonique ; il s'agit d'une estimation.
 - **FX & Secours** : FX uniquement sur `SKIP` ; `emergency.mp3` uniquement sur panne API ou absence > 4 s.
 - **Accès bêta** : porte 1 champ (`BETA_ACCESS_PASSWORD` dans `.env`, ou `?k=...`), `tailscale funnel --bg 3000`.
 
@@ -43,6 +46,11 @@ docker compose up -d --build                 # Démarrer la stack
 docker compose --profile youtube up -d       # Miroir YouTube RTMP (optionnel)
 docker compose ps                            # État des conteneurs
 ```
+
+À la prochaine création du conteneur frontend, la configuration Nginx sera
+montée depuis `frontend/nginx.conf`. Après modification, vérifier avec
+`docker compose exec frontend nginx -t`, puis recharger avec
+`docker compose exec frontend nginx -s reload`.
 
 ### Variables Liquidsoap (`.env` ou override)
 - `ADAPTIVE_CROSSFADE=true|false` : active/coupe les fondus adaptatifs (`true` via Compose).
@@ -61,6 +69,7 @@ python ingestion/ingest.py --mode fx
 
 ```bash
 python tests/smoke_test.py                                      # Suite globale (140 checks)
+sh tests/test_nginx_routing.sh                                  # Routage Nginx (stack active)
 python -m unittest -v backend.tests.test_adaptive_crossfade     # Audio + intégration Liquidsoap
 docker run --rm --network none -v "$PWD/backend/app:/app/app:ro" \
   -v "$PWD/backend/tests:/tests:ro" -e PYTHONPATH=/app \

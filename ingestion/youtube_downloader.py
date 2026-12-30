@@ -378,6 +378,57 @@ def download_youtube_playlist(
     return downloaded_files
 
 
+def _extract_youtube_video_id(raw_url: str) -> Optional[str]:
+    """Retourne l'ID vidéo YouTube (11 car.) s'il s'agit d'une vidéo unique sans playlist."""
+    try:
+        parsed = urlparse(str(raw_url or "").strip())
+    except Exception:
+        return None
+    host = (parsed.hostname or "").lower()
+    if host not in {
+        "youtube.com", "www.youtube.com", "m.youtube.com",
+        "music.youtube.com", "youtu.be", "www.youtu.be",
+    }:
+        return None
+    query = parse_qs(parsed.query)
+    if "list" in query:
+        return None
+    vid = ""
+    parts = [p for p in parsed.path.split("/") if p]
+    if host in ("youtu.be", "www.youtu.be"):
+        vid = parts[0] if parts else ""
+    elif parsed.path == "/watch":
+        vid = (query.get("v") or [""])[0]
+    elif len(parts) >= 2 and parts[0] in ("shorts", "embed", "live"):
+        vid = parts[1]
+    return vid if re.fullmatch(r"[A-Za-z0-9_-]{11}", vid) else None
+
+
+def _fetch_known_youtube_ids_from_db() -> Set[str]:
+    """Charge les source_id YouTube déjà présents dans PostgreSQL (repli silencieux si inaccessible)."""
+    try:
+        import psycopg2
+    except ImportError:
+        return set()
+    try:
+        conn = psycopg2.connect(
+            host=os.getenv("POSTGRES_HOST", "localhost"),
+            port=os.getenv("POSTGRES_PORT", "5432"),
+            dbname=os.getenv("POSTGRES_DB", "radio_db"),
+            user=os.getenv("POSTGRES_USER", "radio_user"),
+            password=os.getenv("POSTGRES_PASSWORD", "change_this_secret_postgres_password"),
+            connect_timeout=3,
+        )
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT source_id FROM tracks WHERE source_type = 'youtube' AND source_id IS NOT NULL;")
+                return {str(row[0]).strip() for row in cur.fetchall() if row and row[0]}
+        finally:
+            conn.close()
+    except Exception:
+        return set()
+
+
 @click.command()
 @click.argument("url", required=False, default=None)
 @click.option(
@@ -447,57 +498,6 @@ def download_youtube_playlist(
     show_default=True,
     help="Fichier de journalisation des URLs en échec (utile en mode --batch-file).",
 )
-def _extract_youtube_video_id(raw_url: str) -> Optional[str]:
-    """Retourne l'ID vidéo YouTube (11 car.) s'il s'agit d'une vidéo unique sans playlist."""
-    try:
-        parsed = urlparse(str(raw_url or "").strip())
-    except Exception:
-        return None
-    host = (parsed.hostname or "").lower()
-    if host not in {
-        "youtube.com", "www.youtube.com", "m.youtube.com",
-        "music.youtube.com", "youtu.be", "www.youtu.be",
-    }:
-        return None
-    query = parse_qs(parsed.query)
-    if "list" in query:
-        return None
-    vid = ""
-    parts = [p for p in parsed.path.split("/") if p]
-    if host in ("youtu.be", "www.youtu.be"):
-        vid = parts[0] if parts else ""
-    elif parsed.path == "/watch":
-        vid = (query.get("v") or [""])[0]
-    elif len(parts) >= 2 and parts[0] in ("shorts", "embed", "live"):
-        vid = parts[1]
-    return vid if re.fullmatch(r"[A-Za-z0-9_-]{11}", vid) else None
-
-
-def _fetch_known_youtube_ids_from_db() -> Set[str]:
-    """Charge les source_id YouTube déjà présents dans PostgreSQL (repli silencieux si inaccessible)."""
-    try:
-        import psycopg2
-    except ImportError:
-        return set()
-    try:
-        conn = psycopg2.connect(
-            host=os.getenv("POSTGRES_HOST", "localhost"),
-            port=os.getenv("POSTGRES_PORT", "5432"),
-            dbname=os.getenv("POSTGRES_DB", "radio_db"),
-            user=os.getenv("POSTGRES_USER", "radio_user"),
-            password=os.getenv("POSTGRES_PASSWORD", "change_this_secret_postgres_password"),
-            connect_timeout=3,
-        )
-        try:
-            with conn.cursor() as cur:
-                cur.execute("SELECT source_id FROM tracks WHERE source_type = 'youtube' AND source_id IS NOT NULL;")
-                return {str(row[0]).strip() for row in cur.fetchall() if row and row[0]}
-        finally:
-            conn.close()
-    except Exception:
-        return set()
-
-
 def main(
     url: Optional[str],
     batch_file: Optional[str],

@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
+from urllib.parse import parse_qs, urlparse
 
 import click
 
@@ -446,6 +447,57 @@ def download_youtube_playlist(
     show_default=True,
     help="Fichier de journalisation des URLs en échec (utile en mode --batch-file).",
 )
+def _extract_youtube_video_id(raw_url: str) -> Optional[str]:
+    """Retourne l'ID vidéo YouTube (11 car.) s'il s'agit d'une vidéo unique sans playlist."""
+    try:
+        parsed = urlparse(str(raw_url or "").strip())
+    except Exception:
+        return None
+    host = (parsed.hostname or "").lower()
+    if host not in {
+        "youtube.com", "www.youtube.com", "m.youtube.com",
+        "music.youtube.com", "youtu.be", "www.youtu.be",
+    }:
+        return None
+    query = parse_qs(parsed.query)
+    if "list" in query:
+        return None
+    vid = ""
+    parts = [p for p in parsed.path.split("/") if p]
+    if host in ("youtu.be", "www.youtu.be"):
+        vid = parts[0] if parts else ""
+    elif parsed.path == "/watch":
+        vid = (query.get("v") or [""])[0]
+    elif len(parts) >= 2 and parts[0] in ("shorts", "embed", "live"):
+        vid = parts[1]
+    return vid if re.fullmatch(r"[A-Za-z0-9_-]{11}", vid) else None
+
+
+def _fetch_known_youtube_ids_from_db() -> Set[str]:
+    """Charge les source_id YouTube déjà présents dans PostgreSQL (repli silencieux si inaccessible)."""
+    try:
+        import psycopg2
+    except ImportError:
+        return set()
+    try:
+        conn = psycopg2.connect(
+            host=os.getenv("POSTGRES_HOST", "localhost"),
+            port=os.getenv("POSTGRES_PORT", "5432"),
+            dbname=os.getenv("POSTGRES_DB", "radio_db"),
+            user=os.getenv("POSTGRES_USER", "radio_user"),
+            password=os.getenv("POSTGRES_PASSWORD", "change_this_secret_postgres_password"),
+            connect_timeout=3,
+        )
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT source_id FROM tracks WHERE source_type = 'youtube' AND source_id IS NOT NULL;")
+                return {str(row[0]).strip() for row in cur.fetchall() if row and row[0]}
+        finally:
+            conn.close()
+    except Exception:
+        return set()
+
+
 def main(
     url: Optional[str],
     batch_file: Optional[str],
@@ -468,8 +520,18 @@ def main(
     if not urls:
         raise click.UsageError("Fournir une URL ou l'option --batch-file urls.txt.")
 
+    known_ids = _fetch_known_youtube_ids_from_db()
+    if known_ids:
+        click.secho(f"ℹ {len(known_ids)} vidéo(s) YouTube déjà en base seront ignorées.", fg="cyan")
+
     total_downloaded = 0
+    skipped_db = 0
     for idx, target_url in enumerate(urls, start=1):
+        vid = _extract_youtube_video_id(target_url)
+        if vid and vid in known_ids:
+            skipped_db += 1
+            click.secho(f"⏭ [{idx}/{len(urls)}] Déjà en base (id={vid}), ignoré.", fg="yellow")
+            continue
         if len(urls) > 1:
             click.secho(f"\n▶ [Lot {idx}/{len(urls)}] {target_url}", fg="yellow", bold=True)
         files = download_youtube_playlist(
@@ -479,6 +541,7 @@ def main(
             audio_quality=audio_quality,
             download_archive=download_archive,
             playlist_end=playlist_end,
+            skip_video_ids=known_ids or None,
             sleep_interval=sleep_interval,
             max_sleep_interval=max_sleep_interval,
             failed_log=failed_log,
@@ -487,7 +550,11 @@ def main(
 
     if len(urls) > 1:
         click.secho("=" * 70, fg="green", bold=True)
-        click.secho(f"✔ Lot terminé : {total_downloaded} fichier(s) téléchargé(s) sur {len(urls)} URL(s).", fg="green", bold=True)
+        click.secho(
+            f"✔ Lot terminé : {total_downloaded} fichier(s) téléchargé(s), {skipped_db} ignoré(s) car déjà en base, sur {len(urls)} URL(s).",
+            fg="green",
+            bold=True,
+        )
         click.secho("=" * 70, fg="green", bold=True)
 
 

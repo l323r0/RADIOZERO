@@ -19,6 +19,24 @@
     <div class="row">
       <button class="skip-btn" @click="triggerSkip">SKIP IMMEDIAT</button>
       <button @click="loadSuggestions">Propositions ({{ suggestions.length }})</button>
+      <button @click="loadCreneaux">Créneaux ({{ creneaux.length }})</button>
+    </div>
+
+    <div v-if="creneaux.length" class="suggestions-box">
+      <h3>Créneaux à venir (privé)</h3>
+      <ul class="suggestions-list">
+        <li v-for="c in creneaux" :key="c.id" class="suggestion-item">
+          <div class="suggestion-meta">
+            <strong>{{ c.pseudo }}</strong> — {{ c.raison }}
+            <span> ({{ formatSlot(c.debut, c.fin) }})</span>
+            <span v-if="c.tags_focus?.length"> · {{ c.tags_focus.join(', ') }}</span>
+            <span> [{{ c.checkin_ok ? 'CHECK-IN OK' : 'EN ATTENTE' }}]</span>
+          </div>
+          <div class="suggestion-actions">
+            <button @click="removeCreneau(c.id)">Supprimer</button>
+          </div>
+        </li>
+      </ul>
     </div>
 
     <div v-if="suggestions.length" class="suggestions-box">
@@ -51,6 +69,7 @@ import { ref } from 'vue'
 const token = ref(localStorage.getItem('radio_master_token') || '')
 const status = ref(null)
 const suggestions = ref([])
+const creneaux = ref([])
 const message = ref('')
 
 const apiBase = import.meta.env.VITE_API_URL || '/api/v1'
@@ -69,9 +88,39 @@ async function loadStatus() {
     const res = await fetch(`${apiBase}/master/status`, { headers: headers() })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     status.value = await res.json()
-    await loadSuggestions()
+    await Promise.all([loadSuggestions(), loadCreneaux()])
   } catch (err) {
     message.value = `Erreur état : ${err.message}`
+  }
+}
+
+function formatSlot(debutIso, finIso) {
+  const d = new Date(debutIso)
+  const f = new Date(finIso)
+  return `${d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })} ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}–${f.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`
+}
+
+async function loadCreneaux() {
+  try {
+    const res = await fetch(`${apiBase}/master/creneaux`, { headers: headers() })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    creneaux.value = await res.json()
+  } catch (err) {
+    message.value = `Erreur créneaux : ${err.message}`
+  }
+}
+
+async function removeCreneau(id) {
+  message.value = ''
+  try {
+    const res = await fetch(`${apiBase}/master/creneaux/${id}`, {
+      method: 'DELETE',
+      headers: headers(),
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    await loadCreneaux()
+  } catch (err) {
+    message.value = `Erreur suppression créneau : ${err.message}`
   }
 }
 

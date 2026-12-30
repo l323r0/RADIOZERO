@@ -30,9 +30,10 @@ flowchart LR
 ## Fonctionnement Bêta 2.0
 
 - **Sélection (`Arc X=3`)** : Beam Search (`X=3`, `W=8`) + matrice `M[N,N]` (BPM, Camelot, style, danceabilité et bordures audio, sans énergie) + exclusion du dernier titre (`/next` sans écriture SQL).
-- **Votes (TTL 10 min)** : cookie `HttpOnly` (`radio_sid`), tags illimités modifiables (sans vote d'énergie), priorisation des tags connexes du catalogue dans `INFLUENCER` (avec accès complet `+ TOUS LES TAGS`), affichage `TRAJECTOIRE` (`[B1,B2,B3]`) + `VOTE : tag xN`.
+- **Votes (TTL 10 min)** : cookie `HttpOnly` (`radio_sid`), tags illimités modifiables (sans vote d'énergie), priorisation des tags connexes du catalogue dans `INFLUENCER` (avec accès complet `+ TOUS LES TAGS`), affichage `VOTE(S) : tag xN`.
 - **Propositions YouTube** : formulaire dans `MENU` (lien YouTube + tags facultatifs), file privée dans `/admin` sans téléchargement automatique.
-- **Skip public conditionnel** : `POST /api/v1/skip` accessible au public uniquement lorsque le morceau actif possède à la fois `rap` et `typebeat` (verrou par morceau + cooldown anti-chaîne) ; `/master/skip` reste réservé à `/admin`.
+- **Créneaux dédiés (`Capability URL`)** : réservation dans `MENU` (`12h–00h` `Europe/Paris`, max `2h`, horizon `7 jours`, stock `>= 15 titres/h`, anti-abus Redis), page `/res/<token>` pour check-in (`T-60 min`) et annulation, modération dans `/admin`.
+- **Skip public conditionnel** : `POST /api/v1/skip` accessible au public uniquement lorsque le morceau actif possède `typebeat` et (`rap` ou `freestyle`) (verrou par morceau + cooldown anti-chaîne) ; `/master/skip` reste réservé à `/admin`.
 - **Transitions DJ** : fenêtre `2.5 s` (`6.0 s` en électronique : `house`, `techno`, `dub`, `dnb`, `breakbeat`, `fouronthefloor`), Bass Swap `320 Hz`, adoucissement de brillance et passe-haut doux `35→180 Hz` (`centroid_in`/`out`), densité rythmique (`onset_rate_in`/`out`), *delay freeze* sur fins sèches, fondus asymétriques, limiteur doux `-1.5 dBFS`, calage sur la grille rythmique (`ticks` pour `liq_cue_in`/`liq_cue_out`), règles `mix_electro_long`, `intro_calme`, `anti_galop` (0.5x/1x/2x + cut propre et écho calé au BPM), `mix_dj` (BPM/Camelot), genre (`acoustique` / `club`).
 - **Tonalité affichée** : note majeure (`A`) ou mineure (`Am`), uniquement si elle est renseignée et que sa confiance dépasse le seuil utilisé pour la compatibilité harmonique ; il s'agit d'une estimation.
 - **FX & Secours** : FX uniquement sur `SKIP` ; `emergency.mp3` uniquement sur panne API ou absence > 4 s.

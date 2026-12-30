@@ -1322,7 +1322,9 @@ def test_public_conditional_skip():
 
     assert radio._is_public_skip_eligible("rap, typebeat") is True
     assert radio._is_public_skip_eligible("Jazz, Rap, TypeBeat") is True
+    assert radio._is_public_skip_eligible("freestyle, typebeat") is True
     assert radio._is_public_skip_eligible("rap") is False
+    assert radio._is_public_skip_eligible("freestyle") is False
     assert radio._is_public_skip_eligible("typebeat") is False
     assert radio._is_public_skip_eligible(None) is False
 
@@ -1578,14 +1580,26 @@ def test_live_metadata_and_vote_ws_broadcast():
             ok_other = await votes.submit_vote(VoteInput(tags=["jazz"], track_id=99), other_same_ip, Response(), rel_redis)
             assert ok_other.total_votes == 2
 
-            # Créneau UTC conversion and overlap guard
-            from datetime import timezone
+            # Up to 5 voted tags are returned in broadcasts
+            await votes.submit_vote(
+                VoteInput(tags=["afro", "dub", "funk", "house", "jazz", "rock"], track_id=99),
+                other_same_ip,
+                Response(),
+                rel_redis,
+            )
+            assert broadcasts[-1]["audience_tags"] == ["house", "afro", "dub", "funk", "jazz"]
+
+            # Créneau UTC conversion, 12h-00h Paris window, 7-day horizon, and overlap guard
+            from zoneinfo import ZoneInfo
             from app.api.v1 import creneaux
 
-            paris_tz = timezone(timedelta(hours=2))
+            paris_zone = ZoneInfo("Europe/Paris")
+            tomorrow_paris = (datetime.now(paris_zone) + timedelta(days=1)).replace(
+                hour=20, minute=0, second=0, microsecond=0
+            )
             creneau_payload = creneaux.CreneauCreate(
-                debut=datetime(2026, 7, 1, 20, 0, tzinfo=paris_tz),
-                fin=datetime(2026, 7, 1, 21, 0, tzinfo=paris_tz),
+                debut=tomorrow_paris,
+                fin=tomorrow_paris + timedelta(hours=1),
                 pseudo="Test",
                 raison="Test UTC",
                 tags_focus=[],
@@ -1597,7 +1611,7 @@ def test_live_metadata_and_vote_ws_broadcast():
                     self.added = []
 
                 async def execute(self, _stmt):
-                    return SimpleNamespace(scalars=lambda: SimpleNamespace(first=lambda: self.existing))
+                    return SimpleNamespace(scalars=lambda: SimpleNamespace(first=lambda: self.existing, all=lambda: []))
 
                 def add(self, obj):
                     self.added.append(obj)
@@ -1608,16 +1622,29 @@ def test_live_metadata_and_vote_ws_broadcast():
                 async def refresh(self, obj):
                     obj.id = 1
 
-            created = await creneaux.create_creneau(creneau_payload, FakeCreneauSession())
-            assert created["debut"] == "2026-07-01T18:00:00"
-            assert created["fin"] == "2026-07-01T19:00:00"
+            created = await creneaux.create_creneau(creneau_payload, None, None, FakeCreneauSession(), None)
+            expected_utc_debut = tomorrow_paris.astimezone(timezone.utc).replace(tzinfo=None).isoformat() + "Z"
+            assert created["debut"] == expected_utc_debut
 
             try:
-                await creneaux.create_creneau(creneau_payload, FakeCreneauSession(existing=object()))
+                await creneaux.create_creneau(creneau_payload, None, None, FakeCreneauSession(existing=object()), None)
             except Exception as exc:
                 assert getattr(exc, "status_code", None) == 409
             else:
                 raise AssertionError("Un créneau chevauchant doit être rejeté en 409.")
+
+            # Morning slot (< 12h00 Paris) and >7-day slot must be rejected (400)
+            morning_paris = (datetime.now(paris_zone) + timedelta(days=1)).replace(hour=10, minute=0, second=0, microsecond=0)
+            for bad_payload in (
+                creneaux.CreneauCreate(debut=morning_paris, fin=morning_paris + timedelta(hours=1), pseudo="T", raison="Matin", tags_focus=[]),
+                creneaux.CreneauCreate(debut=tomorrow_paris + timedelta(days=8), fin=tomorrow_paris + timedelta(days=8, hours=1), pseudo="T", raison="Loin", tags_focus=[]),
+            ):
+                try:
+                    await creneaux.create_creneau(bad_payload, None, None, FakeCreneauSession(), None)
+                except Exception as exc:
+                    assert getattr(exc, "status_code", None) == 400
+                else:
+                    raise AssertionError("Créneau hors 12h-00h ou >7j doit être refusé en 400.")
 
             # Liquidsoap annotate: URI formatting
             from app.api.v1 import liquidsoap

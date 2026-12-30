@@ -14,7 +14,7 @@ import redis.asyncio as aioredis
 
 from app.core.config import settings
 from app.core.database import get_db_session, get_redis
-from app.models.track import FX, TrackSuggestion
+from app.models.track import Creneau, FX, TrackSuggestion
 from app.services.match_matrix import match_matrix
 from app.services.liquidsoap_control import is_fx_file_available, request_liquidsoap_skip
 
@@ -176,3 +176,53 @@ async def delete_suggestion(
     await session.delete(item)
     await session.commit()
     return {"deleted": True, "id": suggestion_id}
+
+
+@router.get("/creneaux")
+async def list_master_creneaux(
+    x_api_token: str | None = Header(None),
+    session: AsyncSession = Depends(get_db_session),
+):
+    """Liste privée des créneaux à venir pour modération dans /admin."""
+    _verify_master_token(x_api_token)
+    from datetime import datetime
+
+    now = datetime.utcnow()
+    result = await session.execute(
+        select(Creneau)
+        .where(Creneau.fin > now)
+        .order_by(Creneau.debut.asc())
+        .limit(100)
+    )
+    rows = result.scalars().all()
+    return [
+        {
+            "id": item.id,
+            "debut": item.debut.isoformat() + "Z",
+            "fin": item.fin.isoformat() + "Z",
+            "pseudo": item.pseudo,
+            "raison": item.raison,
+            "tags_focus": [t for t in (item.tags_focus or "").split(",") if t],
+            "contact": item.contact,
+            "checkin_ok": bool(item.checkin_ok),
+        }
+        for item in rows
+    ]
+
+
+@router.delete("/creneaux/{creneau_id}")
+async def delete_master_creneau(
+    creneau_id: int,
+    x_api_token: str | None = Header(None),
+    session: AsyncSession = Depends(get_db_session),
+):
+    _verify_master_token(x_api_token)
+    result = await session.execute(
+        select(Creneau).where(Creneau.id == creneau_id).limit(1)
+    )
+    item = result.scalars().first()
+    if not item:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Créneau introuvable.")
+    await session.delete(item)
+    await session.commit()
+    return {"deleted": True, "id": creneau_id}

@@ -96,7 +96,7 @@ async def read_active_vote_breakdown(
         except Exception:
             pass
 
-    sorted_tags = sorted(tag_counts, key=lambda tag: (-tag_counts[tag], tag))[:3]
+    sorted_tags = sorted(tag_counts, key=lambda tag: (-tag_counts[tag], tag))[:5]
     tag_items = [{"tag": tag, "count": tag_counts[tag]} for tag in sorted_tags]
     return [], tag_items, [], voter_count
 
@@ -143,7 +143,7 @@ async def read_track_votes_from_redis(
         if session_tags:
             voter_count += 1
 
-    top_tags = sorted(tag_counts, key=lambda tag: (-tag_counts[tag], tag))[:3]
+    top_tags = sorted(tag_counts, key=lambda tag: (-tag_counts[tag], tag))[:5]
     return [], top_tags, voter_count
 
 

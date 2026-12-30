@@ -63,7 +63,7 @@ class NowPlayingResponse(BaseModel):
     creneau_actif: Optional[CreneauActifInfo] = None
 
 
-_PUBLIC_SKIP_REQUIRED_TAGS = {"rap", "typebeat"}
+_PUBLIC_SKIP_CONTEXT_TAGS = {"rap", "freestyle"}
 PUBLIC_SKIP_COOLDOWN_SEC = 10
 PUBLIC_SKIP_TRACK_LOCK_SEC = 30
 
@@ -72,7 +72,7 @@ def _is_public_skip_eligible(raw_tags: Optional[str]) -> bool:
     if not raw_tags:
         return False
     track_tags = {t.strip().lower() for t in str(raw_tags).split(",") if t.strip()}
-    return _PUBLIC_SKIP_REQUIRED_TAGS.issubset(track_tags)
+    return "typebeat" in track_tags and bool(track_tags & _PUBLIC_SKIP_CONTEXT_TAGS)
 
 
 def _display_musical_key(track: Track) -> Optional[str]:
@@ -410,7 +410,7 @@ async def public_skip(
     if not _is_public_skip_eligible(track.tags):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Le skip public est réservé aux morceaux rap + typebeat.",
+            detail="Le skip public est réservé aux morceaux typebeat + (rap ou freestyle).",
         )
 
     cooldown_key = "public_skip_cooldown"

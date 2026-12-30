@@ -64,23 +64,23 @@ _« La radio influencée par celles et ceux qui l'écoutent. »_
 
 ## 3. Utilisateurs, Influence & Modération
 
-### A. Public (Écoute + Votes Potard Énergie & Tags) → Zéro compte
+### A. Public (Écoute + Votes par Tags) → Zéro compte
 
 - **Identification anonyme** : cookie de session `HttpOnly` signé (`UUID` aléatoire, sans nom ni email).
-- **Anti-DDoS / Spam** : limitation en RAM/Redis sur empreinte IP hashée (sel rotatif quotidien, non-traçable) + _debouncing_ strict sur les curseurs front-end.
-- **Règle de vote** : `1 vote d'énergie (-1 ou +1, relatif au titre actif) + tags illimités modifiables`, **actifs pendant 10 minutes (`600 s`) par session** (indépendants du changement de morceau, réinitialisés automatiquement à expiration).
+- **Anti-DDoS / Spam** : limitation en RAM/Redis sur empreinte IP hashée (sel rotatif quotidien, non-traçable) + _debouncing_ strict sur les sélections front-end.
+- **Règle de vote** : `tags illimités modifiables` (sans vote d'énergie), **actifs pendant 10 minutes (`600 s`) par session** (indépendants du changement de morceau, réinitialisés automatiquement à expiration).
 - **Traitement algorithmique** : ingestion temps réel dans Redis, pris en compte lors du tirage `/next` (cf. `ALGORITHMES_v2.md`).
 
 ### B. Contributeur·ices (Créneau, Proposition, Jingle) → Lien Secret Unique (`Capability URL`)
 
 - Saisie sans mot de passe ni mail : `pseudo public` (crédit), `raison`, `tags` (+ champ optionnel libre `Contact : Mastodon / Signal / Mail`, zéro SMTP).
-- Retourne une URL secrète unique (`0radi0.org/res/k9f2x7...`) + bouton copier + sauvegarde `localStorage`.
+- Retourne une URL secrète unique (`/res/k9f2x7...`) + bouton copier + sauvegarde `localStorage` + accès direct `MON CRENEAU` dans la bande `AGENDA`.
 - Sert de clé pour **check-in** ou **annulation**.
 
 ### C. Maître (Back-office & Console Live)
 
-- Ingestion manuelle exclusive, validation DA.
-- **Skip** (`T-0` avec tentative de FX disponible) ; déclenchements manuels de FX/jingles désactivés en bêta.
+- Ingestion manuelle exclusive, validation DA (propositions YouTube et modération des créneaux dans `/admin`).
+- **Skip** (`T-0` avec tentative de FX disponible) : `/master/skip` protégé sur `/admin` ; `POST /api/v1/skip` ouvert au public uniquement lorsque le titre actif porte `typebeat` et (`rap` ou `freestyle`). Déclenchements manuels de FX/jingles désactivés en bêta.
 
 ---
 
@@ -88,10 +88,10 @@ _« La radio influencée par celles et ceux qui l'écoutent. »_
 
 ### Créneau Dédié
 
-- **Quotas & Contrôle stock** : `1 réservation max / semaine`, durée max `2h`. Vérification temps réel du stock compatible en base à la saisie (blocage si titres insuffisants sans répétition : _« Stock insuffisant pour 2h — ajoutez au moins 2 tags ou passez à 1h »_).
+- **Quotas & Contrôle stock** : plage `12h00–00h00` (`Europe/Paris`), horizon max `7 jours`, durée max `2h`, rate-limit `3 créations / 24h` par IP et `1` créneau actif par session. Vérification temps réel du stock compatible en base à la saisie (`>= 15 titres/h`, blocage si titres insuffisants sans répétition).
 - **Équilibre** : biais `70% créneau / 30% votes public` (`alpha = 0.7`).
-- **Check-in & Couture temporelle** : fenêtre de check-in ouverte de **`T-60 min` à `T-0`** via le _Lien Secret_. Dès validation du check-in, `alpha` s'active progressivement et proportionnellement au temps restant (cf. `ALGORITHMES.md`).
-- **Options & UI** : mémo vocal d'intro optionnel ; bandeau UI `Créneau dédié · [Raison] · Focus : [Tags]`.
+- **Check-in & Couture temporelle** : fenêtre de check-in ouverte de **`T-60 min` à `T-fin`** via `/res/<token>`. Dès validation du check-in, `alpha` s'active progressivement et proportionnellement au temps restant (cf. `ALGORITHMES_v2.md`).
+- **Options & UI** : bandeau `AGENDA` rotatif collé au bas de l'écran (`MON CRENEAU` si réservation locale), bandeau UI `Créneau dédié · [Raison] · Focus : [Tags]`. Mémo vocal d'intro reporté.
 
 ### Live (Concerts / Événements)
 
@@ -109,29 +109,30 @@ _« La radio influencée par celles et ceux qui l'écoutent. »_
 
 ### Plages Horaires & Flux
 
-- **12h–00h (Antenne Live)** : flux web **Opus** (faible latence via Icecast2) + flux vidéo **FFmpeg** vers YouTube Live. Bouton Play/Pause affichant `Connexion...` pendant le chargement.
+- **12h–00h (Antenne Live)** : flux web principal **Opus** (`/live.opus`, flux continu sans *chaining* Ogg via Icecast2) + flux de secours universel **MP3 192 kbps** (`/live.mp3`) + flux vidéo **FFmpeg** vers YouTube Live. Bouton Play/Pause affichant `CONNEXION`/`RECONNEXION`, avec watchdog `currentTime` et `MediaSession`.
 - **00h–12h (Veille)** : tableau de bord statique léger affichant le **« bilan métabolique »** de la veille + **compte à rebours de saison** (limite 2 mois).
 
 ### Modes d'Affichage
 
 - **Esthétique (Style Suisse / International Typographic Style)** : palette stricte à 3 couleurs optimisée 2700 K (`#000000` fond noir, `#F4E4C1` blanc chaud, `#E02418` rouge signal), fontes systèmes sans chargement réseau, angles droits sans arrondi et zéro emoji (`SKIP`, `LECTURE`, `PAUSE / EN DIRECT`).
-- **MODE FULL** : interface complète alignée à gauche sur grille orthogonale (barre haute avec `ECO`, `SKIP`, `MENU` ; bandeau `Créneau dédié` si actif ; zone centrale `clamp()` ; 3 tags en ligne typographique ; crédit `"PROPOSE PAR (Nom)"` uniquement si contributeur distinct ; **`TRAJECTOIRE : …`** issue d'Arc `X=3` et **`VOTE : tag xN · +1 xN`** si des votes sont actifs ; drawers `HISTORIQUE` et `INFLUENCER`).
-  - **Drawer `INFLUENCER`** : contrôle minimaliste **Énergie (`-1` / `+1`, verrouillé 10 min)** + **tags illimités modifiables** (8 prioritaires par défaut + `+ TOUS LES TAGS`, expiration 10 min).
-- **MODE ECO** : mode minimal sans drawers ni effets lourds (switch `ECO` en haut à droite).
+- **MODE FULL** : interface complète alignée à gauche sur grille orthogonale (barre haute avec `ECO`, `MENU` déployé juste dessous avec `PROPOSER UN SON ?` et `RESERVER UN CRENEAU ?` ; bandeau `Créneau dédié` si actif ; `TITRE ~ Key` si tonalité fiable ; 3 tags en ligne ; crédit `"PROPOSE PAR (Nom)"` si contributeur distinct ; **`VOTE(S) : tag xN`** jusqu'à 5 tags si des votes sont actifs ; `SKIP` conditionnel si `typebeat` + `rap`/`freestyle` ; bande `AGENDA` + `MON CRENEAU` ; drawers `HISTORIQUE` avec tags et `INFLUENCER`).
+  - **Drawer `INFLUENCER`** : **tags illimités modifiables** (8 prioritaires stables basés sur le morceau et les tags connexes du catalogue + `+ TOUS LES TAGS`, expiration 10 min).
+- **MODE ECO** : mode minimal fermant tous les tiroirs ouverts et masquant `AGENDA` et la barre inférieure (switch `ECO` / `FULL` en haut à droite).
 
 ```text
 MODE FULL                                       MODE ECO
 +-----------------------------------------+     +-----------------------------------------+
-| RADIO-ZERO           [ECO] [SKIP] [MENU]|     | RADIO-ZERO                [FULL] [SKIP] |
+| RADIO-ZERO                 [ECO] [MENU] |     | RADIO-ZERO                       [FULL] |
 |-----------------------------------------|     |-----------------------------------------|
-| TITRE DU MORCEAU                        |     | TITRE DU MORCEAU                        |
+| TITRE DU MORCEAU ~ Am                   |     | TITRE DU MORCEAU ~ Am                   |
 | Nom de l'artiste                        |     | Nom de l'artiste                        |
 | TAG 1 · TAG 2 · TAG 3                   |     | TAG 1 · TAG 2 · TAG 3                   |
 | PROPOSE PAR (NOM) (si contributeur)     |     | PROPOSE PAR (NOM) (si contributeur)     |
-| | TRAJECTOIRE : tag1 · tag2 · tag3      |     | | TRAJECTOIRE : tag1 · tag2 · tag3      |
-| | VOTE : disco x3 · funk · +1           |     | | VOTE : disco x3 · funk · +1           |
-| [ LECTURE ]                             |     | [ LECTURE ]                             |
+| | VOTES : disco x3 · funk · dub         |     | | VOTES : disco x3 · funk · dub         |
+| [ LECTURE ] [ SKIP ] (si typebeat+rap)  |     | [ LECTURE ] [ SKIP ] (si typebeat+rap)  |
 |-----------------------------------------|     |-----------------------------------------|
+| AGENDA : 30/12 20:00–21:00 · ... [MON]  |     |                                         |
+|-----------------------------------------|     |                                         |
 | HISTORIQUE       | INFLUENCER           |     |                                         |
 +-----------------------------------------+     +-----------------------------------------+
 ```

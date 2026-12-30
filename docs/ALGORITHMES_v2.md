@@ -106,7 +106,7 @@ PENALITE_HARD_CUT   = -0.25
 fn compute_match(A: Track, B: Track) -> float:
     s_bpm     = compat_bpm(A.bpm, B.bpm)  # Reconnaît 1x, 2x, 0.5x
     s_camelot = compat_camelot(A, B) if (A.key_strength > KEY_STRENGTH_MIN and B.key_strength > KEY_STRENGTH_MIN) else 0.5
-    s_global  = mean(s_bpm, s_camelot, prox(A.style, B.style), prox(A.energie, B.energie), prox(A.danceability, B.danceability))
+    s_global  = mean(s_bpm, s_camelot, prox(A.style, B.style), prox(A.danceability, B.danceability))
     s_bordure = mean(prox(A.rms_edge_out, B.rms_edge_in), prox(A.centroid_out, B.centroid_in), prox(A.onset_rate_out, B.onset_rate_in))
     return W_GLOBAL * s_global + W_BORDURE * s_bordure
 
@@ -126,8 +126,7 @@ fn calc_alpha(now: timestamp, creneau: Creneau | None) -> float:
     return ALPHA_CRENEAU
 ```
 
-À l'exécution, l'API agrège l'énergie votée sur la piste courante et retient les
-3 tags les plus fréquents. Elle charge aussi les `tags_focus` du créneau validé.
+À l'exécution, l'API retient jusqu'aux 5 tags les plus fréquemment votés (sans vote d'énergie). Elle charge aussi les `tags_focus` du créneau validé.
 Arc mélange ensuite le score d'intention du public et celui du créneau selon
 `(1 - alpha) * public + alpha * créneau`; une intention absente vaut `0.5`.
 Sans `tags_focus`, le poids effectif du créneau est nul et le score public n'est

@@ -815,6 +815,7 @@ def analyze_music_audio(file_path: str, fallback_bpm: Optional[float] = None) ->
         "onset_rate_out": None,
         "centroid_in": None,
         "centroid_out": None,
+        "intro_cue_sec": None,
         "outro_cue_sec": None,
         "intro_calme": False,
     }
@@ -837,6 +838,11 @@ def analyze_music_audio(file_path: str, fallback_bpm: Optional[float] = None) ->
         edge = extract_edge_descriptors_ffmpeg(file_path, bpm_hint=output["calculated_bpm"])
         descriptors["rms_edge_in"] = edge["rms_edge_in"]
         descriptors["rms_edge_out"] = edge["rms_edge_out"]
+        descriptors["onset_rate_in"] = edge.get("onset_rate_in")
+        descriptors["onset_rate_out"] = edge.get("onset_rate_out")
+        descriptors["centroid_in"] = edge.get("centroid_in")
+        descriptors["centroid_out"] = edge.get("centroid_out")
+        descriptors["intro_cue_sec"] = edge.get("intro_cue_sec")
         descriptors["intro_calme"] = edge["intro_calme"]
         return output
 
@@ -901,6 +907,17 @@ def analyze_music_audio(file_path: str, fallback_bpm: Optional[float] = None) ->
                 outro_cue_sec = end_idx / float(sr)
                 break
         descriptors["outro_cue_sec"] = round(outro_cue_sec, 3)
+
+        intro_threshold = 10.0 ** (-30.0 / 20.0)
+        intro_limit = min(len(audio), int(16.0 * sr))
+        intro_cue_sec = 0.0
+        for start_idx in range(0, max(0, intro_limit - hop + 1), hop):
+            chunk = audio[start_idx:start_idx + hop]
+            if len(chunk) > 0 and float(np.sqrt(np.mean(np.square(chunk)))) >= intro_threshold:
+                sec = round(start_idx / float(sr), 3)
+                intro_cue_sec = sec if 0.5 < sec <= 15.0 else 0.0
+                break
+        descriptors["intro_cue_sec"] = intro_cue_sec
 
         seg_in = audio[:win_samples]
         out_end = int(outro_cue_sec * sr)

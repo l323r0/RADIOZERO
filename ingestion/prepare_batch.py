@@ -546,15 +546,8 @@ def review_cmd(staging_dir: str, dest_dir: str, duplicates_dir: str, no_preview:
                 click.secho("  → Écarté.", fg="yellow")
                 continue
 
-            # Énergie
-            default_energy = str(item["suggested_energy"]) if item.get("suggested_energy") else None
-            energy = None
-            while energy is None:
-                raw_e = click.prompt("  ⚡ Énergie (1-5)", default=default_energy, type=str).strip()
-                if raw_e.isdigit() and 1 <= int(raw_e) <= 5:
-                    energy = int(raw_e)
-                else:
-                    click.secho("    Erreur : saisir un entier entre 1 et 5.", fg="red")
+            energy = int(item.get("suggested_energy") or 3)
+            energy = max(1, min(5, energy))
 
             # Nationalité
             default_nat = item.get("nationality") or last_nationality

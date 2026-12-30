@@ -655,12 +655,80 @@ def _measure_segment_rms_ffmpeg(file_path: str, start_from_end: bool, duration_s
     return round(10.0 ** (mean_db / 20.0), 5)
 
 
+def _measure_segment_centroid_ffmpeg(
+    file_path: str,
+    start_from_end: bool,
+    duration_sec: float,
+) -> Optional[float]:
+    if not os.path.exists(file_path) or duration_sec <= 0:
+        return None
+    try:
+        import numpy as np
+    except ImportError:
+        return None
+    sr = 22050
+    cmd = ["ffmpeg", "-v", "error"]
+    if start_from_end:
+        cmd.extend(["-sseof", f"-{duration_sec:.2f}"])
+    else:
+        cmd.extend(["-t", f"{duration_sec:.2f}"])
+    cmd.extend(["-i", file_path, "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"])
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=15, check=False)
+    except Exception:
+        return None
+    if proc.returncode != 0 or not proc.stdout:
+        return None
+    samples = np.frombuffer(proc.stdout, dtype=np.float32)
+    if len(samples) < 512:
+        return None
+    spec = np.abs(np.fft.rfft(samples))
+    total = float(np.sum(spec))
+    if total <= 0.0:
+        return None
+    freqs = np.fft.rfftfreq(len(samples), 1.0 / sr)
+    return round(float(np.sum(freqs * spec) / total), 1)
+
+
+def _measure_intro_cue_ffmpeg(file_path: str, max_scan_sec: float = 16.0) -> Optional[float]:
+    """Détecte la fin d'un éventuel silence initial (< -30 dBFS) dans les premières secondes."""
+    if not os.path.exists(file_path):
+        return None
+    try:
+        import numpy as np
+    except ImportError:
+        return None
+    sr = 22050
+    cmd = [
+        "ffmpeg", "-v", "error", "-t", f"{max_scan_sec:.2f}",
+        "-i", file_path, "-ac", "1", "-ar", str(sr), "-f", "f32le", "-",
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=15, check=False)
+    except Exception:
+        return None
+    if proc.returncode != 0 or not proc.stdout:
+        return None
+    samples = np.frombuffer(proc.stdout, dtype=np.float32)
+    hop = int(0.1 * sr)
+    if len(samples) < hop:
+        return None
+    threshold = 10.0 ** (-30.0 / 20.0)
+    for start_idx in range(0, len(samples) - hop + 1, hop):
+        chunk = samples[start_idx:start_idx + hop]
+        rms = float(np.sqrt(np.mean(np.square(chunk))))
+        if rms >= threshold:
+            intro_sec = round(start_idx / float(sr), 3)
+            return intro_sec if 0.5 < intro_sec <= 15.0 else 0.0
+    return 0.0
+
+
 def extract_edge_descriptors_ffmpeg(
     file_path: str,
     bpm_hint: Optional[float] = None,
     duration_hint: Optional[float] = None,
 ) -> Dict[str, object]:
-    """Fallback FFmpeg sans Essentia pour calculer rms_edge_in, rms_edge_out et intro_calme."""
+    """Fallback FFmpeg sans Essentia pour calculer rms_edge_in, rms_edge_out, centroid_in, centroid_out et intro_calme."""
     eff_bpm = float(bpm_hint) if bpm_hint and 40.0 < float(bpm_hint) < 250.0 else 120.0
     duration = float(duration_hint) if duration_hint and float(duration_hint) > 0 else 0.0
     if duration <= 0:
@@ -669,10 +737,16 @@ def extract_edge_descriptors_ffmpeg(
 
     rms_in = _measure_segment_rms_ffmpeg(file_path, start_from_end=False, duration_sec=win_sec)
     rms_out = _measure_segment_rms_ffmpeg(file_path, start_from_end=True, duration_sec=win_sec)
+    centroid_in = _measure_segment_centroid_ffmpeg(file_path, start_from_end=False, duration_sec=win_sec)
+    centroid_out = _measure_segment_centroid_ffmpeg(file_path, start_from_end=True, duration_sec=win_sec)
+    intro_cue_sec = _measure_intro_cue_ffmpeg(file_path)
     intro_calme = bool(rms_in is not None and rms_in < 0.08)
     return {
         "rms_edge_in": rms_in,
         "rms_edge_out": rms_out,
+        "centroid_in": centroid_in,
+        "centroid_out": centroid_out,
+        "intro_cue_sec": intro_cue_sec,
         "intro_calme": intro_calme,
     }
 

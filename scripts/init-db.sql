@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS tracks (
     onset_rate_out DOUBLE PRECISION,
     centroid_in DOUBLE PRECISION,
     centroid_out DOUBLE PRECISION,
+    intro_cue_sec DOUBLE PRECISION,    -- Point d'entrée utile (-30 dBFS)
     outro_cue_sec DOUBLE PRECISION,    -- Point de coupe pré-fade (-24 dBFS)
     intro_calme BOOLEAN DEFAULT FALSE NOT NULL,
 

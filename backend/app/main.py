@@ -2,7 +2,7 @@ import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Header, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import select
+from sqlalchemy import select, text
 from app.api.v1 import creneaux, liquidsoap, master, radio, votes, websockets
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, engine, redis_client
@@ -30,6 +30,7 @@ async def lifespan(app: FastAPI):
     try:
         async with engine.begin() as conn:
             await conn.run_sync(lambda sync_conn: TrackSuggestion.__table__.create(sync_conn, checkfirst=True))
+            await conn.execute(text("ALTER TABLE tracks ADD COLUMN IF NOT EXISTS intro_cue_sec DOUBLE PRECISION"))
         async with AsyncSessionLocal() as session:
             stats = await sync_catalog_availability(session)
             app.state.catalog_stats = stats

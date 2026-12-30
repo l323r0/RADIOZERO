@@ -1630,6 +1630,10 @@ def test_live_metadata_and_vote_ws_broadcast():
                 camelot="8A",
                 intro_calme=True,
                 tags="house, funk",
+                centroid_in=1450.2,
+                centroid_out=3210.8,
+                ticks=[0.3, 0.8, 1.3, 1.8, 4.1, 4.6, 5.1, 5.6, 182.2],
+                intro_cue_sec=4.2,
                 outro_cue_sec=180.0,
                 duration=200.0,
             )
@@ -1637,7 +1641,9 @@ def test_live_metadata_and_vote_ws_broadcast():
             assert uri == (
                 'annotate:radio_bpm="124.5",radio_camelot="8A",'
                 'radio_intro_calme="true",radio_tags="house, funk",'
-                'liq_cue_out="182.5":'
+                'liq_cross_duration="6.0",'
+                'radio_centroid_in="1450.2",radio_centroid_out="3210.8",'
+                'liq_cue_in="4.1",liq_cue_out="182.2":'
                 '/media/music/annotated.mp3'
             )
 
@@ -1645,6 +1651,7 @@ def test_live_metadata_and_vote_ws_broadcast():
                 id=78,
                 titre="ShortTail",
                 path="/media/music/short_tail.mp3",
+                intro_cue_sec=0.2,
                 outro_cue_sec=198.5,
                 duration=200.0,
             )

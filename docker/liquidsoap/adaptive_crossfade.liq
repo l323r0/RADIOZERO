@@ -88,6 +88,23 @@ def radio_sweep_filter(~mode, ~incoming, ~duration, ~delay, s) =
   add(normalize=false, weights=[wetness, fun () -> 1. - wetness()], [filtered, timed])
 end
 
+def radio_soften_highs(~incoming, ~duration, ~delay, s) =
+  elapsed = ref(0.)
+  progress = ref(0.)
+  def update() =
+    elapsed.set(elapsed() + frame.duration())
+    progress.set(max(0., min(1., (elapsed() - delay) / duration)))
+  end
+  timed = source.on_frame(s, update)
+  def frequency() =
+    position = if incoming then 1. - progress() else progress() end
+    16000. * pow(3500. / 16000., position)
+  end
+  def wetness() = if incoming then 1. - progress() else progress() end end
+  filtered = filter.iir.eq.low(frequency=frequency, q=0.707, timed)
+  add(normalize=false, weights=[wetness, fun () -> 1. - wetness()], [filtered, timed])
+end
+
 def radio_parse_camelot(raw) =
   cleaned = string.trim(string.case(lower=false, raw))
   n = string.length(cleaned)
@@ -124,16 +141,34 @@ def radio_has_any_tag(raw_tags, targets) =
   list.exists(fun (t) -> list.mem(t, targets), tags)
 end
 
-def radio_echo_tail(~duration, ~delay, s) =
+def radio_bar_fade_duration(bpm, max_win) =
+  if bpm <= 0. then
+    min(5.5, max_win)
+  else
+    beat = 60. / bpm
+    d12 = 12. * beat
+    d8 = 8. * beat
+    if d12 >= 4.0 and d12 <= max_win then
+      d12
+    elsif d8 >= 4.0 and d8 <= max_win then
+      d8
+    else
+      max(4.0, min(max_win, d8))
+    end
+  end
+end
+
+def radio_echo_tail(~bpm, ~duration, ~delay, s) =
   elapsed = ref(0.)
   wetness = ref(0.)
+  echo_delay = if bpm > 0. then max(0.2, min(0.6, (60. / bpm) * 0.75)) else 0.35 end
   def update() =
     elapsed.set(elapsed() + frame.duration())
     progress = max(0., min(1., (elapsed() - delay) / duration))
     wetness.set(0.45 * progress)
   end
   timed = source.on_frame(s, update)
-  echoed = echo(delay=0.35, feedback=-10., timed)
+  echoed = echo(delay=echo_delay, feedback=-10., timed)
   add(normalize=false, weights=[wetness, fun () -> 1. - wetness()], [echoed, timed])
 end
 
@@ -148,19 +183,37 @@ def radio_adaptive_transition(~transition_mode, a, b) =
     a_bpm = string.to_float(default=0., a.metadata["radio_bpm"])
     b_bpm = string.to_float(default=0., b.metadata["radio_bpm"])
     bpm_valid = a_bpm > 0. and b_bpm > 0.
-    bpm_diff = if bpm_valid then abs(a_bpm - b_bpm) else -1. end
+    bpm_diff =
+      if bpm_valid then
+        min(abs(a_bpm - b_bpm), min(abs((a_bpm * 2.) - b_bpm), abs((a_bpm * 0.5) - b_bpm)))
+      else
+        -1.
+      end
     b_intro_calme = string.trim(string.case(lower=true, b.metadata["radio_intro_calme"])) == "true"
     camelot_ok = radio_camelot_compatible(a.metadata["radio_camelot"], b.metadata["radio_camelot"])
     acoustic_tags = ["acoustic", "jazz", "drumless", "rap"]
     club_tags = ["house", "techno", "dnb", "breakbeat", "fouronthefloor", "disco"]
+    electronic_tags = ["house", "techno", "dub", "dnb", "breakbeat", "fouronthefloor"]
     is_acoustic = radio_has_any_tag(a.metadata["radio_tags"], acoustic_tags) or radio_has_any_tag(b.metadata["radio_tags"], acoustic_tags)
     is_club = radio_has_any_tag(a.metadata["radio_tags"], club_tags) and radio_has_any_tag(b.metadata["radio_tags"], club_tags)
+    is_electronic = radio_has_any_tag(a.metadata["radio_tags"], electronic_tags) and radio_has_any_tag(b.metadata["radio_tags"], electronic_tags)
+
+    cross_win =
+      if string.to_float(default=0., a.metadata["liq_cross_duration"]) >= 5.5 then
+        6.0
+      else
+        2.5
+      end
 
     let (fade_duration, auto_mode, reason) =
-      if b_intro_calme then
-        (2.5, "volume", "intro_calme")
-      elsif bpm_valid and bpm_diff > 20. then
+      if bpm_valid and bpm_diff > 20. and not b_intro_calme then
         (0.8, "volume", "anti_galop")
+      elsif is_electronic and bpm_valid and bpm_diff <= 4. and (camelot_ok or b_intro_calme) then
+        (radio_bar_fade_duration(a_bpm, cross_win), "low_high", "mix_electro_long")
+      elsif is_electronic and bpm_valid and bpm_diff <= 8. then
+        (min(3.5, cross_win), "low_high", "mix_electro")
+      elsif b_intro_calme then
+        (2.5, "volume", "intro_calme")
       elsif bpm_valid and bpm_diff <= 6. and camelot_ok and reliable and edge_level >= -28. then
         t = if is_acoustic then "volume" else "low_high" end
         (2.5, t, "mix_dj")
@@ -188,8 +241,11 @@ def radio_adaptive_transition(~transition_mode, a, b) =
 
     asymmetric_a_loud = reliable and a_level >= -16. and b_level <= -24. and not b_intro_calme
     asymmetric_b_loud = reliable and a_level <= -24. and b_level >= -16.
+    clean_cut = reason == "anti_galop" and not is_acoustic and not b_intro_calme
     fade_out_duration =
-      if asymmetric_a_loud then
+      if clean_cut then
+        0.35
+      elsif asymmetric_a_loud then
         1.2
       elsif asymmetric_b_loud then
         2.5
@@ -197,15 +253,17 @@ def radio_adaptive_transition(~transition_mode, a, b) =
         fade_duration
       end
     fade_in_duration =
-      if asymmetric_a_loud then
+      if clean_cut then
+        0.04
+      elsif asymmetric_a_loud then
         2.5
       elsif asymmetric_b_loud then
         0.9
       else
         fade_duration
       end
-    delay_out = max(0., 2.5 - fade_out_duration)
-    delay_in = max(0., 2.5 - fade_in_duration)
+    delay_out = if clean_cut then max(0., cross_win - 0.95) else max(0., cross_win - fade_out_duration) end
+    delay_in = if clean_cut then max(0., cross_win - 0.8) else max(0., cross_win - fade_in_duration) end
 
     mode =
       if transition_mode == "auto" then
@@ -216,7 +274,20 @@ def radio_adaptive_transition(~transition_mode, a, b) =
       else
         transition_mode
       end
-    log("Fondu adaptatif: out=#{fade_out_duration}s in=#{fade_in_duration}s, type=#{mode}, regle=#{reason}, niveaux A=#{a_level} dB B=#{b_level} dB")
+    a_cent = string.to_float(default=0., a.metadata["radio_centroid_out"])
+    b_cent = string.to_float(default=0., b.metadata["radio_centroid_in"])
+    cent_diff = a_cent - b_cent
+    timbre_rule =
+      if mode != "volume" or a_cent <= 0. or b_cent <= 0. then
+        "none"
+      elsif cent_diff >= 1500. and a_cent >= 2800. then
+        "soften_a"
+      elsif cent_diff <= -1500. and b_cent >= 2800. then
+        "soften_b"
+      else
+        "none"
+      end
+    log("Fondu adaptatif: out=#{fade_out_duration}s in=#{fade_in_duration}s, type=#{mode}, regle=#{reason}, timbre=#{timbre_rule}, niveaux A=#{a_level} dB B=#{b_level} dB")
 
     before_source =
       if mode == "low_high" then
@@ -224,7 +295,9 @@ def radio_adaptive_transition(~transition_mode, a, b) =
       elsif mode == "high_low" then
         radio_sweep_filter(mode="high", incoming=false, duration=fade_out_duration, delay=delay_out, a.source)
       elsif reason == "anti_galop" and not is_acoustic then
-        radio_echo_tail(duration=fade_out_duration, delay=delay_out, a.source)
+        radio_echo_tail(bpm=a_bpm, duration=max(0.4, fade_out_duration), delay=delay_out, a.source)
+      elsif timbre_rule == "soften_a" then
+        radio_soften_highs(incoming=false, duration=fade_out_duration, delay=delay_out, a.source)
       else
         a.source
       end
@@ -233,6 +306,8 @@ def radio_adaptive_transition(~transition_mode, a, b) =
         radio_sweep_filter(mode="high", incoming=true, duration=fade_in_duration, delay=0., b.source)
       elsif mode == "high_low" then
         radio_sweep_filter(mode="low", incoming=true, duration=fade_in_duration, delay=0., b.source)
+      elsif timbre_rule == "soften_b" then
+        radio_soften_highs(incoming=true, duration=fade_in_duration, delay=0., b.source)
       else
         b.source
       end
@@ -254,12 +329,14 @@ def radio_adaptive_transition(~transition_mode, a, b) =
       override_type="radio_zero_ignore_fade_in_type",
       after_source
     )
-    if delay_in > 0. then
-      after = sequence(merge=true, [blank(duration=delay_in), after])
-      add(normalize=false, [after, before])
-    else
-      add(normalize=false, [after, before])
-    end
+    mixed =
+      if delay_in > 0. then
+        after_delayed = sequence(merge=true, [blank(duration=delay_in), after])
+        add(normalize=false, [after_delayed, before])
+      else
+        add(normalize=false, [after, before])
+      end
+    limit(threshold=-1.5, attack=5., release=100., ratio=20., mixed)
   end
 end
 
@@ -270,7 +347,7 @@ def radio_adaptive_crossfade(~transition_mode="volume", source) =
     minimum=2.4,
     conservative=true,
     assume_autocue=false,
-    override_duration="radio_zero_ignore_cross_duration",
+    override_duration="liq_cross_duration",
     fun (a, b) -> radio_adaptive_transition(transition_mode=transition_mode, a, b),
     source
   )

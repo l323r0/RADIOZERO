@@ -688,7 +688,7 @@ def _handle_musique_item(norm_file: str, filename: str, meta: dict, duration_sec
                     propose_par, key_note, camelot, danceabilite,
                     beats_confidence, ticks, key_strength, dynamic_complexity, dissonance,
                     rms_edge_in, rms_edge_out, onset_rate_in, onset_rate_out,
-                    centroid_in, centroid_out, outro_cue_sec, intro_calme,
+                    centroid_in, centroid_out, intro_cue_sec, outro_cue_sec, intro_calme,
                     audio_hash, source_type, source_id,
                     path, duration, activ, is_available
                 ) VALUES (
@@ -696,7 +696,7 @@ def _handle_musique_item(norm_file: str, filename: str, meta: dict, duration_sec
                     %s, %s, %s, %s,
                     %s, %s::jsonb, %s, %s, %s,
                     %s, %s, %s, %s,
-                    %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s,
                     %s, %s, %s,
                     %s, %s, %s, %s
                 ) ON CONFLICT (path) DO UPDATE SET
@@ -722,6 +722,7 @@ def _handle_musique_item(norm_file: str, filename: str, meta: dict, duration_sec
                     onset_rate_out     = COALESCE(EXCLUDED.onset_rate_out, tracks.onset_rate_out),
                     centroid_in        = COALESCE(EXCLUDED.centroid_in, tracks.centroid_in),
                     centroid_out       = COALESCE(EXCLUDED.centroid_out, tracks.centroid_out),
+                    intro_cue_sec      = COALESCE(EXCLUDED.intro_cue_sec, tracks.intro_cue_sec),
                     outro_cue_sec      = COALESCE(EXCLUDED.outro_cue_sec, tracks.outro_cue_sec),
                     intro_calme        = CASE WHEN EXCLUDED.rms_edge_in IS NOT NULL THEN EXCLUDED.intro_calme ELSE tracks.intro_calme END,
                     audio_hash         = COALESCE(EXCLUDED.audio_hash, tracks.audio_hash),
@@ -748,6 +749,7 @@ def _handle_musique_item(norm_file: str, filename: str, meta: dict, duration_sec
                     desc.get("onset_rate_out"),
                     desc.get("centroid_in"),
                     desc.get("centroid_out"),
+                    desc.get("intro_cue_sec"),
                     desc.get("outro_cue_sec"),
                     bool(desc.get("intro_calme", False)),
                     meta.get("audio_hash"),

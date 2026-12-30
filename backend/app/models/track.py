@@ -47,6 +47,7 @@ class Track(Base):
     onset_rate_out = Column(Float, nullable=True)
     centroid_in = Column(Float, nullable=True)
     centroid_out = Column(Float, nullable=True)
+    intro_cue_sec = Column(Float, nullable=True)
     outro_cue_sec = Column(Float, nullable=True)
     intro_calme = Column(Boolean, default=False, nullable=False)
 

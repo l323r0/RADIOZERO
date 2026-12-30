@@ -126,6 +126,16 @@ def _render(directory: Path):
         '/work/b.wav\n',
         encoding="utf-8",
     )
+    (directory / "electro_long.m3u").write_text(
+        'annotate:radio_bpm="128",radio_camelot="8A",radio_tags="house",liq_cross_duration="6.0":/work/a.wav\n'
+        'annotate:radio_bpm="129",radio_camelot="8A",radio_tags="techno",liq_cross_duration="6.0":/work/b.wav\n',
+        encoding="utf-8",
+    )
+    (directory / "timbre_soft.m3u").write_text(
+        'annotate:radio_tags="jazz",radio_centroid_out="3500":/work/filter_short_a.wav\n'
+        'annotate:radio_tags="jazz",radio_centroid_in="1200":/work/filter_short_b.wav\n',
+        encoding="utf-8",
+    )
 
     result = subprocess.run(
         [
@@ -363,6 +373,12 @@ class AdaptiveCrossfadeTests(unittest.TestCase):
         club = _read_audio(self.directory / "tags_club.wav")
         self.assertIn("regle=club", self.log)
         self.assertLess(_level(club, 6.9, 100), _level(club, 6.9, 6000) * 0.8)
+
+    def test_electro_long_uses_bar_aligned_duration_and_timbre_softening(self):
+        electro = _read_audio(self.directory / "electro_long.wav")
+        self.assertAlmostEqual(len(electro) / RATE, 10.375, delta=0.2)
+        self.assertIn("out=5.625s in=5.625s, type=low_high, regle=mix_electro_long", self.log)
+        self.assertIn("timbre=soften_a", self.log)
 
     def test_liq_cue_out_starts_crossfade_before_long_tail(self):
         # a.wav (8s) cut at 5.5s + b.wav (8s) with 1s fade -> ~12.5s total instead of 15.0s

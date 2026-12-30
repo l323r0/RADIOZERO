@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 import re
 import secrets
 from typing import List, Optional
@@ -38,6 +38,8 @@ class NowPlayingTrack(BaseModel):
 
 class CreneauActifInfo(BaseModel):
     actif: bool = False
+    en_cours: bool = False
+    debut: Optional[str] = None
     raison: str = ""
     focus_tags: List[str] = []
 
@@ -131,16 +133,19 @@ async def _load_live_metadata(
         now = datetime.utcnow()
         creneau = await get_active_creneau(session, now)
         if creneau is not None and calc_alpha(now, creneau) > 0:
-            focus_tags = [
-                t.strip().lower()
-                for t in str(creneau.tags_focus or "").split(",")
-                if t.strip()
-            ]
-            creneau_actif = CreneauActifInfo(
-                actif=True,
-                raison=creneau.raison or "",
-                focus_tags=focus_tags,
-            ).model_dump()
+            if now >= creneau.debut or (creneau.debut - now) <= timedelta(minutes=10):
+                focus_tags = [
+                    t.strip().lower()
+                    for t in str(creneau.tags_focus or "").split(",")
+                    if t.strip()
+                ]
+                creneau_actif = CreneauActifInfo(
+                    actif=True,
+                    en_cours=now >= creneau.debut,
+                    debut=creneau.debut.isoformat() + "Z",
+                    raison=creneau.raison or "",
+                    focus_tags=focus_tags,
+                ).model_dump()
     except Exception:
         pass
 

@@ -1045,7 +1045,15 @@ function applyPayload(data) {
     totalVotes.value = data.votes_consideres;
   if (data.creneau_actif?.actif) {
     const focus = (data.creneau_actif.focus_tags || []).join(", ");
-    creneauLabel.value = `Créneau dédié · ${data.creneau_actif.raison}${focus ? ` · Focus : ${focus}` : ""}`;
+    if (data.creneau_actif.en_cours === false && data.creneau_actif.debut) {
+      const startTime = new Date(data.creneau_actif.debut).toLocaleTimeString("fr-FR", {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      creneauLabel.value = `BIENTÔT (${startTime}) · ${data.creneau_actif.raison}${focus ? ` · Focus : ${focus}` : ""}`;
+    } else {
+      creneauLabel.value = `Créneau dédié · ${data.creneau_actif.raison}${focus ? ` · Focus : ${focus}` : ""}`;
+    }
   } else {
     creneauLabel.value = "";
   }

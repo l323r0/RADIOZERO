@@ -1532,9 +1532,35 @@ def test_live_metadata_and_vote_ws_broadcast():
         assert payload["projection_tags"] == ["house", "jazz", "techno"]
         assert payload["creneau_actif"] == {
             "actif": True,
+            "en_cours": True,
+            "debut": creneau.debut.isoformat() + "Z",
             "raison": "Soirée Jazz",
             "focus_tags": ["jazz", "fusion"],
         }
+
+        # Pre-ramp banner: hidden at T-20 min, visible with en_cours=False at T-5 min
+        far_creneau = SimpleNamespace(
+            raison="Bientôt",
+            tags_focus="dub",
+            checkin_ok=True,
+            checkin_at=datetime.utcnow() - timedelta(minutes=10),
+            debut=datetime.utcnow() + timedelta(minutes=20),
+            fin=datetime.utcnow() + timedelta(minutes=80),
+        )
+        far_payload = await radio.get_now_playing_data(FakeSession([(track, now)], creneau=far_creneau), redis)
+        assert far_payload["creneau_actif"] is None
+
+        near_creneau = SimpleNamespace(
+            raison="Bientôt",
+            tags_focus="dub",
+            checkin_ok=True,
+            checkin_at=datetime.utcnow() - timedelta(minutes=10),
+            debut=datetime.utcnow() + timedelta(minutes=5),
+            fin=datetime.utcnow() + timedelta(minutes=65),
+        )
+        near_payload = await radio.get_now_playing_data(FakeSession([(track, now)], creneau=near_creneau), redis)
+        assert near_payload["creneau_actif"]["actif"] is True
+        assert near_payload["creneau_actif"]["en_cours"] is False
 
         me = await votes.get_my_active_vote(req, redis)
         assert me == {"energie": None, "tags": ["house", "techno"], "ttl_sec": 600}

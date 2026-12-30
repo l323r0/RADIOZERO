@@ -259,3 +259,18 @@ output.icecast(
   send_icy_metadata=false,
   icecast_radio
 )
+
+output.icecast(
+  %mp3(bitrate=192),
+  host=icecast_host,
+  port=icecast_port,
+  password=icecast_password,
+  mount="/live.mp3",
+  name="RADIO - Flux Live MP3",
+  description="Webradio stochastique (secours universel MP3)",
+  genre="Eclectic",
+  url="https://radio.local",
+  send_icy_metadata=false,
+  fallible=true,
+  icecast_radio
+)

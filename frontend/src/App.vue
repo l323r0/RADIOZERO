@@ -217,6 +217,8 @@ const wsUrl =
   import.meta.env.VITE_WS_URL ||
   `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}/ws`;
 const streamUrl = import.meta.env.VITE_STREAM_URL || "/live.opus";
+const fallbackMp3Url = "/live.mp3";
+let activeStreamUrl = streamUrl;
 
 const isAdminRoute = window.location.pathname.startsWith("/admin");
 const betaChecked = ref(false);
@@ -238,6 +240,9 @@ const STREAM_RECONNECT_MAX_MS = 15000;
 const STREAM_STALL_GRACE_MS = 7000;
 let streamReconnectTimer = null;
 let volumeFadeTimer = null;
+let streamWatchdogTimer = null;
+let lastAudioTime = 0;
+let lastAudioProgressAt = 0;
 const streamReconnectAttempts = ref(0);
 let wantsAudioPlayback = false;
 
@@ -350,9 +355,15 @@ let voteDebounce = null;
 let voteTtlTimer = null;
 let isUnmounting = false;
 
+function supportsOpusPlayback() {
+  const audio = audioEl.value;
+  if (!audio || typeof audio.canPlayType !== "function") return true;
+  return audio.canPlayType('audio/ogg; codecs="opus"') !== "";
+}
+
 function freshStreamUrl() {
-  const separator = streamUrl.includes("?") ? "&" : "?";
-  return `${streamUrl}${separator}t=${Date.now()}`;
+  const separator = activeStreamUrl.includes("?") ? "&" : "?";
+  return `${activeStreamUrl}${separator}t=${Date.now()}`;
 }
 
 function toggleEco() {
@@ -390,6 +401,9 @@ function toggleAudio() {
   } else {
     wantsAudioPlayback = true;
     streamReconnectAttempts.value = 0;
+    activeStreamUrl = supportsOpusPlayback() ? streamUrl : fallbackMp3Url;
+    lastAudioTime = 0;
+    lastAudioProgressAt = Date.now();
     isConnecting.value = true;
     audioEl.value.src = freshStreamUrl();
     audioEl.value.play().catch(() => {
@@ -421,6 +435,9 @@ function scheduleStreamReconnect(delayMs = nextStreamReconnectDelay()) {
     if (!wantsAudioPlayback || !audio) return;
 
     streamReconnectAttempts.value += 1;
+    if (activeStreamUrl !== fallbackMp3Url && streamReconnectAttempts.value >= 2) {
+      activeStreamUrl = fallbackMp3Url;
+    }
     audio.src = freshStreamUrl();
     audio.load();
     try {
@@ -511,6 +528,8 @@ function handleAudioPlaying() {
   const wasReconnecting = streamReconnectAttempts.value > 0;
   clearStreamReconnect();
   streamReconnectAttempts.value = 0;
+  lastAudioTime = audioEl.value?.currentTime || 0;
+  lastAudioProgressAt = Date.now();
   isConnecting.value = false;
   isPlaying.value = true;
   if (wasReconnecting) {
@@ -761,6 +780,19 @@ function startRadioLoop() {
     }
     fetchNowPlaying();
   }, 5000);
+  streamWatchdogTimer = setInterval(() => {
+    const audio = audioEl.value;
+    if (!wantsAudioPlayback || !audio || streamReconnectTimer !== null) return;
+    if (audio.currentTime !== lastAudioTime && !audio.paused) {
+      lastAudioTime = audio.currentTime;
+      lastAudioProgressAt = Date.now();
+      return;
+    }
+    if (!isConnecting.value && Date.now() - lastAudioProgressAt >= 10000) {
+      lastAudioProgressAt = Date.now();
+      scheduleStreamReconnect(0);
+    }
+  }, 5000);
 }
 
 async function submitBetaPassword(candidate = betaPassword.value) {
@@ -825,6 +857,7 @@ onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", handleVisibilityChange);
   window.removeEventListener("online", handleNetworkOnline);
   clearInterval(nowPlayingPollTimer);
+  clearInterval(streamWatchdogTimer);
   clearTimeout(wsReconnectTimer);
   clearTimeout(voteDebounce);
   clearInterval(voteTtlTimer);

@@ -29,6 +29,7 @@ docker run --rm --network radio-network \
     check /admin 200
     check /api/v1/beta/status 200
     check /live.opus 200
+    check /live.mp3 200
     wget -q -O /tmp/spa-index http://127.0.0.1/une-route-inconnue
     cmp /usr/share/nginx/html/index.html /tmp/spa-index
   '

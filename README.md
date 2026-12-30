@@ -24,7 +24,7 @@ flowchart LR
 | **Frontend / Nginx** | UI Vue 3, proxy same-origin (`/api`, `/ws`, `/live.opus`), porte mot de passe | `3000` |
 | **FastAPI** | Arc `X=3`, matrice `M[N,N]`, votes TTL 10 min, créneaux UTC, `/master/skip` | `8080` |
 | **Liquidsoap** | `request.dynamic`, transitions DJ adaptatives, `emergency_gate` (> 4 s / panne), Harbor | `8005` |
-| **Icecast 2** | Diffuseur `/live.opus` (`burst-size=24576`) | `8000` |
+| **Icecast 2** | Diffuseur `/live.opus` (`burst-size=24576`) + secours `/live.mp3` (192k) | `8000` |
 | **PostgreSQL / Redis** | Catalogue (`tags_ref` 21 tags), historique, votes actifs 600 s | interne |
 
 ## Fonctionnement Bêta 2.0

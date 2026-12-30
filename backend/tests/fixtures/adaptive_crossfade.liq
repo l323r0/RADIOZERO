@@ -49,6 +49,8 @@ render(input="tags_club", mode="auto", "tags_club")
 render(input="cue_out", mode="auto", "cue_out")
 render(input="electro_long", mode="auto", "electro_long")
 render(input="timbre_soft", mode="auto", "timbre_soft")
+render(input="timbre_lows", mode="auto", "timbre_lows")
+render(input="dense_onset", mode="auto", "dense_onset")
 
 fx = request.queue(id="test_fx")
 fx_music = music(playlist(loop=false, mode="normal", "/work/fx.m3u"))

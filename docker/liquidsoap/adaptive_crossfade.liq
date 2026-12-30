@@ -105,6 +105,21 @@ def radio_soften_highs(~incoming, ~duration, ~delay, s) =
   add(normalize=false, weights=[wetness, fun () -> 1. - wetness()], [filtered, timed])
 end
 
+def radio_soften_lows(~duration, ~delay, s) =
+  elapsed = ref(0.)
+  progress = ref(0.)
+  def update() =
+    elapsed.set(elapsed() + frame.duration())
+    progress.set(max(0., min(1., (elapsed() - delay) / duration)))
+  end
+  timed = source.on_frame(s, update)
+  def frequency() =
+    35. * pow(180. / 35., progress())
+  end
+  filtered = filter.iir.eq.high(frequency=frequency, q=0.707, timed)
+  add(normalize=false, weights=[progress, fun () -> 1. - progress()], [filtered, timed])
+end
+
 def radio_parse_camelot(raw) =
   cleaned = string.trim(string.case(lower=false, raw))
   n = string.length(cleaned)
@@ -172,6 +187,21 @@ def radio_echo_tail(~bpm, ~duration, ~delay, s) =
   add(normalize=false, weights=[wetness, fun () -> 1. - wetness()], [echoed, timed])
 end
 
+def radio_delay_freeze(~bpm, ~duration, ~delay, s) =
+  elapsed = ref(0.)
+  wetness = ref(0.)
+  echo_delay = if bpm > 0. then max(0.22, min(0.55, (60. / bpm) * 0.75)) else 0.35 end
+  def update() =
+    elapsed.set(elapsed() + frame.duration())
+    progress = max(0., min(1., (elapsed() - delay) / duration))
+    wetness.set(0.55 * progress)
+  end
+  timed = source.on_frame(s, update)
+  band = filter.iir.eq.low(frequency=2800., q=0.707, filter.iir.eq.high(frequency=220., q=0.707, timed))
+  frozen = echo(delay=echo_delay, feedback=-7.5, band)
+  add(normalize=false, weights=[wetness, fun () -> 1. - wetness()], [frozen, timed])
+end
+
 def radio_adaptive_transition(~transition_mode, a, b) =
   if a.metadata["radio_zero_kind"] != "music" or b.metadata["radio_zero_kind"] != "music" then
     sequence([a.source, b.source])
@@ -205,7 +235,7 @@ def radio_adaptive_transition(~transition_mode, a, b) =
         2.5
       end
 
-    let (fade_duration, auto_mode, reason) =
+    let (fade_duration_base, auto_mode, reason) =
       if bpm_valid and bpm_diff > 20. and not b_intro_calme then
         (0.8, "volume", "anti_galop")
       elsif is_electronic and bpm_valid and bpm_diff <= 4. and (camelot_ok or b_intro_calme) then
@@ -237,6 +267,19 @@ def radio_adaptive_transition(~transition_mode, a, b) =
           end
         r = if is_acoustic then "acoustique" elsif is_club and reliable and edge_level >= -26. then "club" else "niveau" end
         (dur, t, r)
+      end
+
+    a_onset = string.to_float(default=0., a.metadata["radio_onset_out"])
+    b_onset = string.to_float(default=0., b.metadata["radio_onset_in"])
+    dense_edges = a_onset >= 1.9 and b_onset >= 1.9
+    sparse_edges = a_onset > 0. and a_onset <= 0.9 and b_onset > 0. and b_onset <= 0.9
+    fade_duration =
+      if (reason == "niveau" or reason == "acoustique") and dense_edges then
+        min(fade_duration_base, 1.2)
+      elsif (reason == "niveau" or reason == "acoustique") and sparse_edges then
+        min(cross_win, max(fade_duration_base, 2.5))
+      else
+        fade_duration_base
       end
 
     asymmetric_a_loud = reliable and a_level >= -16. and b_level <= -24. and not b_intro_calme
@@ -277,13 +320,18 @@ def radio_adaptive_transition(~transition_mode, a, b) =
     a_cent = string.to_float(default=0., a.metadata["radio_centroid_out"])
     b_cent = string.to_float(default=0., b.metadata["radio_centroid_in"])
     cent_diff = a_cent - b_cent
+    use_delay_freeze = reliable and a_level >= -18. and (clean_cut or asymmetric_a_loud) and not is_acoustic
     timbre_rule =
-      if mode != "volume" or a_cent <= 0. or b_cent <= 0. then
+      if use_delay_freeze then
+        "delay_freeze"
+      elsif mode != "volume" or a_cent <= 0. or b_cent <= 0. then
         "none"
       elsif cent_diff >= 1500. and a_cent >= 2800. then
         "soften_a"
       elsif cent_diff <= -1500. and b_cent >= 2800. then
         "soften_b"
+      elsif a_cent <= 1900. and (b_cent - a_cent) >= 900. then
+        "soften_a_lows"
       else
         "none"
       end
@@ -294,10 +342,14 @@ def radio_adaptive_transition(~transition_mode, a, b) =
         radio_sweep_filter(mode="low", incoming=false, duration=fade_out_duration, delay=delay_out, a.source)
       elsif mode == "high_low" then
         radio_sweep_filter(mode="high", incoming=false, duration=fade_out_duration, delay=delay_out, a.source)
+      elsif use_delay_freeze then
+        radio_delay_freeze(bpm=a_bpm, duration=max(0.5, fade_out_duration), delay=delay_out, a.source)
       elsif reason == "anti_galop" and not is_acoustic then
         radio_echo_tail(bpm=a_bpm, duration=max(0.4, fade_out_duration), delay=delay_out, a.source)
       elsif timbre_rule == "soften_a" then
         radio_soften_highs(incoming=false, duration=fade_out_duration, delay=delay_out, a.source)
+      elsif timbre_rule == "soften_a_lows" then
+        radio_soften_lows(duration=fade_out_duration, delay=delay_out, a.source)
       else
         a.source
       end

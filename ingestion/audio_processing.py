@@ -723,6 +723,47 @@ def _measure_intro_cue_ffmpeg(file_path: str, max_scan_sec: float = 16.0) -> Opt
     return 0.0
 
 
+def _measure_segment_onset_rate_ffmpeg(
+    file_path: str,
+    start_from_end: bool,
+    duration_sec: float,
+) -> Optional[float]:
+    """Estime la densité d'attaques (onsets/sec) sur une bordure via FFmpeg + numpy."""
+    if not os.path.exists(file_path) or duration_sec <= 0:
+        return None
+    try:
+        import numpy as np
+    except ImportError:
+        return None
+    sr = 22050
+    cmd = ["ffmpeg", "-v", "error"]
+    if start_from_end:
+        cmd.extend(["-sseof", f"-{duration_sec:.2f}"])
+    else:
+        cmd.extend(["-t", f"{duration_sec:.2f}"])
+    cmd.extend(["-i", file_path, "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"])
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=15, check=False)
+    except Exception:
+        return None
+    if proc.returncode != 0 or not proc.stdout:
+        return None
+    samples = np.frombuffer(proc.stdout, dtype=np.float32)
+    hop = int(0.05 * sr)
+    n_frames = len(samples) // hop
+    if n_frames < 4:
+        return None
+    frames = samples[: n_frames * hop].reshape(n_frames, hop)
+    rms = np.sqrt(np.mean(np.square(frames), axis=1))
+    flux = np.maximum(0.0, np.diff(rms, prepend=rms[0]))
+    threshold = float(np.mean(flux) + 1.5 * np.std(flux))
+    if threshold <= 1e-6:
+        return 0.0
+    peaks = int(np.sum((flux > threshold) & (flux >= np.roll(flux, 1))))
+    actual_dur = (n_frames * hop) / float(sr)
+    return round(peaks / actual_dur, 3) if actual_dur > 0 else None
+
+
 def extract_edge_descriptors_ffmpeg(
     file_path: str,
     bpm_hint: Optional[float] = None,
@@ -739,11 +780,15 @@ def extract_edge_descriptors_ffmpeg(
     rms_out = _measure_segment_rms_ffmpeg(file_path, start_from_end=True, duration_sec=win_sec)
     centroid_in = _measure_segment_centroid_ffmpeg(file_path, start_from_end=False, duration_sec=win_sec)
     centroid_out = _measure_segment_centroid_ffmpeg(file_path, start_from_end=True, duration_sec=win_sec)
+    onset_in = _measure_segment_onset_rate_ffmpeg(file_path, start_from_end=False, duration_sec=win_sec)
+    onset_out = _measure_segment_onset_rate_ffmpeg(file_path, start_from_end=True, duration_sec=win_sec)
     intro_cue_sec = _measure_intro_cue_ffmpeg(file_path)
     intro_calme = bool(rms_in is not None and rms_in < 0.08)
     return {
         "rms_edge_in": rms_in,
         "rms_edge_out": rms_out,
+        "onset_rate_in": onset_in,
+        "onset_rate_out": onset_out,
         "centroid_in": centroid_in,
         "centroid_out": centroid_out,
         "intro_cue_sec": intro_cue_sec,

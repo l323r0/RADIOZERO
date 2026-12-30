@@ -136,6 +136,16 @@ def _render(directory: Path):
         'annotate:radio_tags="jazz",radio_centroid_in="1200":/work/filter_short_b.wav\n',
         encoding="utf-8",
     )
+    (directory / "timbre_lows.m3u").write_text(
+        'annotate:radio_tags="jazz",radio_centroid_out="1200":/work/filter_short_a.wav\n'
+        'annotate:radio_tags="jazz",radio_centroid_in="2400":/work/filter_short_b.wav\n',
+        encoding="utf-8",
+    )
+    (directory / "dense_onset.m3u").write_text(
+        'annotate:radio_tags="jazz",radio_onset_out="4.5":/work/medium_a.wav\n'
+        'annotate:radio_tags="jazz",radio_onset_in="4.2":/work/medium_b.wav\n',
+        encoding="utf-8",
+    )
 
     result = subprocess.run(
         [
@@ -379,6 +389,10 @@ class AdaptiveCrossfadeTests(unittest.TestCase):
         self.assertAlmostEqual(len(electro) / RATE, 10.375, delta=0.2)
         self.assertIn("out=5.625s in=5.625s, type=low_high, regle=mix_electro_long", self.log)
         self.assertIn("timbre=soften_a", self.log)
+        self.assertIn("timbre=soften_a_lows", self.log)
+        self.assertIn("timbre=delay_freeze", self.log)
+        dense = _read_audio(self.directory / "dense_onset.wav")
+        self.assertAlmostEqual(len(dense) / RATE, 14.8, delta=0.2)
 
     def test_liq_cue_out_starts_crossfade_before_long_tail(self):
         # a.wav (8s) cut at 5.5s + b.wav (8s) with 1s fade -> ~12.5s total instead of 15.0s

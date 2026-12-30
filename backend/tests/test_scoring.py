@@ -1632,6 +1632,8 @@ def test_live_metadata_and_vote_ws_broadcast():
                 tags="house, funk",
                 centroid_in=1450.2,
                 centroid_out=3210.8,
+                onset_rate_in=2.1,
+                onset_rate_out=3.8,
                 ticks=[0.3, 0.8, 1.3, 1.8, 4.1, 4.6, 5.1, 5.6, 182.2],
                 intro_cue_sec=4.2,
                 outro_cue_sec=180.0,
@@ -1643,6 +1645,7 @@ def test_live_metadata_and_vote_ws_broadcast():
                 'radio_intro_calme="true",radio_tags="house, funk",'
                 'liq_cross_duration="6.0",'
                 'radio_centroid_in="1450.2",radio_centroid_out="3210.8",'
+                'radio_onset_in="2.1",radio_onset_out="3.8",'
                 'liq_cue_in="4.1",liq_cue_out="182.2":'
                 '/media/music/annotated.mp3'
             )

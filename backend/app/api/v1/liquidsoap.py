@@ -82,6 +82,12 @@ def _format_liquidsoap_uri(track) -> str:
     centroid_out = getattr(track, "centroid_out", None)
     if centroid_out is not None and float(centroid_out) > 0.0:
         annotations.append(f'radio_centroid_out="{round(float(centroid_out), 1)}"')
+    onset_in = getattr(track, "onset_rate_in", None)
+    if onset_in is not None and float(onset_in) > 0.0:
+        annotations.append(f'radio_onset_in="{round(float(onset_in), 2)}"')
+    onset_out = getattr(track, "onset_rate_out", None)
+    if onset_out is not None and float(onset_out) > 0.0:
+        annotations.append(f'radio_onset_out="{round(float(onset_out), 2)}"')
     ticks = getattr(track, "ticks", None)
     intro_cue = getattr(track, "intro_cue_sec", None)
     outro_cue = getattr(track, "outro_cue_sec", None)

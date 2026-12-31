@@ -93,8 +93,13 @@ services:
     container_name: radio-icecast
     restart: unless-stopped
     logging: *default-logging
+    environment:
+      ICECAST_SOURCE_PASSWORD: ${ICECAST_SOURCE_PASSWORD:-hackme_source}
+      ICECAST_ADMIN_USER: ${ICECAST_ADMIN_USER:-admin}
+      ICECAST_ADMIN_PASSWORD: ${ICECAST_ADMIN_PASSWORD:-hackme_admin}
     volumes:
-      - ./docker/icecast/icecast.xml:/etc/icecast2/icecast.xml:ro
+      - ./docker/icecast/icecast.xml:/etc/icecast2/icecast.xml.template:ro
+    command: ["sh", "-c", "envsubst '$${ICECAST_SOURCE_PASSWORD} $${ICECAST_ADMIN_USER} $${ICECAST_ADMIN_PASSWORD}' < /etc/icecast2/icecast.xml.template > /tmp/icecast.xml && exec icecast -c /tmp/icecast.xml"]
     ports:
       - "${ICECAST_PORT:-8000}:8000"
     networks:

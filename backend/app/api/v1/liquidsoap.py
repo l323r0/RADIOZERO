@@ -191,10 +191,14 @@ async def get_next_track(
             ex=LAST_RETURNED_TRACK_TTL_SEC,
         )
 
+    arc_ids = [int(t.id) for t in (getattr(arc_res, "trajectoire", None) or [selected_track])]
+    votes_str = ",".join(sorted(target_tags.keys() if isinstance(target_tags, dict) else (target_tags or ()))) or "-"
+    slot_str = ",".join(sorted(slot_tags)) if slot_tags else "-"
     logger.info(
         f"[Liquidsoap API] Piste sélectionnée (Arc X=3) : ID={selected_track.id} | Titre='{selected_track.titre}' "
         f"| Chemin='{selected_track.path}' | Score={arc_res.score if arc_res else 0.0} "
-        f"| Fallback={arc_res.fallback_level if arc_res else 0} | HardCut={arc_res.hard_cut_fx if arc_res else False}"
+        f"| Fallback={arc_res.fallback_level if arc_res else 0} | HardCut={arc_res.hard_cut_fx if arc_res else False} "
+        f"| Alpha={alpha:.2f} | Votes=[{votes_str}] | Slot=[{slot_str}] | Arc={arc_ids}"
     )
     return f"{_format_liquidsoap_uri(selected_track)}\n"
 

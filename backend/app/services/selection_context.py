@@ -7,11 +7,10 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.track import Creneau, PlayHistory
+from app.services.arc_engine import ALPHA_CRENEAU, ALPHA_DERIVE
 
 logger = logging.getLogger("radio.selection_context")
 
-ALPHA_DERIVE = 0.0
-ALPHA_CRENEAU = 0.8
 RAMPE_SORTIE_SEC = 600
 
 

@@ -38,167 +38,16 @@
         </div>
       </header>
 
-      <section v-if="!isEco && activeDrawer === 'menu'" id="menu-panel" class="drawer menu-drawer">
-        <h3>Comment ça marche ?</h3>
-        <p class="menu-text">
-          Webradio participative 12h–00h : utilise <strong>INFLUENCER</strong> pour
-          proposer des tags.
-        </p>
-
-        <div class="menu-actions">
-          <div class="menu-section">
-            <button
-              type="button"
-              class="cloud-tag menu-action-btn"
-              :class="{ active: activeMenuPanel === 'suggest' }"
-              :aria-expanded="activeMenuPanel === 'suggest'"
-              @click="activeMenuPanel = activeMenuPanel === 'suggest' ? null : 'suggest'"
-            >
-              PROPOSER UN SON ?
-            </button>
-
-            <div v-if="activeMenuPanel === 'suggest'" class="menu-subpanel">
-              <form class="suggest-form" @submit.prevent="submitSuggestion()">
-                <input
-                  v-model="suggestionUrl"
-                  type="url"
-                  class="gate-input"
-                  placeholder="LIEN YT"
-                  required
-                />
-                <input
-                  v-model="suggestionTags"
-                  type="text"
-                  class="gate-input"
-                  placeholder="TAGS FACULTATIF"
-                  maxlength="255"
-                />
-                <button
-                  type="submit"
-                  class="play-btn"
-                  :disabled="suggestionSubmitting"
-                >
-                  {{ suggestionSubmitting ? "ENVOI..." : "ENVOYER" }}
-                </button>
-              </form>
-              <p
-                v-if="suggestionFeedback"
-                class="feedback"
-                :class="{ 'feedback-ok': suggestionOk }"
-              >
-                {{ suggestionFeedback }}
-              </p>
-            </div>
-          </div>
-
-          <div class="menu-section">
-            <button
-              type="button"
-              class="cloud-tag menu-action-btn"
-              :class="{ active: activeMenuPanel === 'reserve' }"
-              :aria-expanded="activeMenuPanel === 'reserve'"
-              @click="toggleReservePanel"
-            >
-              RESERVER UN CRENEAU ?
-            </button>
-
-            <div v-if="activeMenuPanel === 'reserve'" class="menu-subpanel reserve-panel">
-              <div v-if="savedReservation" class="saved-res-box">
-                <p class="menu-text">
-                  <strong>MA RESERVATION :</strong>
-                  {{ formatSlotRange(savedReservation.debut, savedReservation.fin) }} — {{ savedReservation.raison }}
-                </p>
-                <div class="saved-res-actions">
-                  <a :href="savedReservation.capability_url" class="cloud-tag">OUVRIR / CHECK-IN</a>
-                  <button type="button" class="cloud-tag" @click="copyReservationLink">
-                    {{ copyFeedback || "COPIER LE LIEN" }}
-                  </button>
-                </div>
-              </div>
-
-              <div v-if="upcomingSlots.length" class="upcoming-slots">
-                <p class="slot-section-label">CRENEAUX DEJA RESERVES (7 JOURS)</p>
-                <ul class="slot-list">
-                  <li v-for="slot in upcomingSlots" :key="slot.id">
-                    {{ formatSlotRange(slot.debut, slot.fin) }} · {{ slot.pseudo }} — {{ slot.raison }}
-                  </li>
-                </ul>
-              </div>
-
-              <form class="reserve-form" @submit.prevent="submitReservation">
-                <div class="reserve-row">
-                  <input
-                    v-model="reserveDate"
-                    type="date"
-                    class="gate-input"
-                    :min="minReserveDate"
-                    :max="maxReserveDate"
-                    required
-                  />
-                  <select v-model="reserveStartTime" class="gate-input" required>
-                    <option v-for="opt in availableStartTimes" :key="opt" :value="opt">
-                      {{ opt }}
-                    </option>
-                  </select>
-                  <select v-model.number="reserveDurationMin" class="gate-input" required>
-                    <option :value="30">30 MIN</option>
-                    <option :value="60">1 H</option>
-                    <option :value="90">1 H 30</option>
-                    <option :value="120">2 H</option>
-                  </select>
-                </div>
-                <div class="reserve-row">
-                  <input
-                    v-model="reservePseudo"
-                    type="text"
-                    class="gate-input"
-                    placeholder="PSEUDO"
-                    maxlength="150"
-                    required
-                  />
-                  <input
-                    v-model="reserveRaison"
-                    type="text"
-                    class="gate-input"
-                    placeholder="RAISON / THEME"
-                    maxlength="255"
-                    required
-                  />
-                  <input
-                    v-model="reserveContact"
-                    type="text"
-                    class="gate-input"
-                    placeholder="CONTACT (FACULTATIF)"
-                    maxlength="255"
-                  />
-                </div>
-
-                <p class="slot-section-label">TAGS FOCUS (FACULTATIF, >= 15 TITRES, 20/H)</p>
-                <div class="tag-cloud">
-                  <button
-                    v-for="tag in canonicalTags"
-                    :key="tag"
-                    type="button"
-                    class="cloud-tag"
-                    :class="{ selected: reserveTags.includes(tag) }"
-                    @click="toggleReserveTag(tag)"
-                  >
-                    {{ tag }}
-                  </button>
-                </div>
-
-                <button type="submit" class="play-btn" :disabled="reserveSubmitting">
-                  {{ reserveSubmitting ? "RESERVATION..." : "RESERVER" }}
-                </button>
-              </form>
-
-              <p v-if="reserveFeedback" class="feedback" :class="{ 'feedback-ok': reserveOk }">
-                {{ reserveFeedback }}
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
+      <MenuDrawer
+        v-if="!isEco && activeDrawer === 'menu'"
+        :api-base="apiBase"
+        :canonical-tags="canonicalTags"
+        :upcoming-slots="upcomingSlots"
+        :saved-reservation="savedReservation"
+        :format-slot-range="formatSlotRange"
+        @reservation-saved="handleReservationSaved"
+        @refresh-upcoming="refreshUpcomingAndSaved"
+      />
 
       <main class="center-stage">
         <p v-if="creneauLabel" class="creneau-banner">{{ creneauLabel }}</p>
@@ -279,40 +128,22 @@
         </button>
       </footer>
 
-      <section v-if="!isEco && activeDrawer === 'history'" class="drawer">
-        <ul class="history-list">
-          <li v-for="(item, idx) in history" :key="idx">
-            <strong>{{ item.titre }}</strong> — {{ item.artiste }}
-            <span v-if="formatHistoryTags(item.tags)" class="history-tags">
-              · {{ formatHistoryTags(item.tags) }}
-            </span>
-          </li>
-          <li v-if="!history.length">Aucun titre précédent.</li>
-        </ul>
-      </section>
+      <HistoryDrawer
+        v-if="!isEco && activeDrawer === 'history'"
+        :history="history"
+      />
 
-      <section v-if="!isEco && activeDrawer === 'influence'" class="drawer">
-        <div class="tag-cloud">
-          <button
-            v-for="tag in displayedInfluenceTags"
-            :key="tag"
-            class="cloud-tag"
-            :class="{ selected: selectedTags.includes(tag) }"
-            @click="toggleTag(tag)"
-          >
-            {{ tag }}
-          </button>
-          <button
-            type="button"
-            class="cloud-tag cloud-toggle"
-            @click="showAllTags = !showAllTags"
-          >
-            {{ showAllTags ? "- REDUIRE" : "+ TOUS LES TAGS" }}
-          </button>
-        </div>
-
-        <p v-if="voteFeedback" class="feedback">{{ voteFeedback }}</p>
-      </section>
+      <InfluenceDrawer
+        v-if="!isEco && activeDrawer === 'influence'"
+        :displayed-tags="displayedInfluenceTags"
+        :selected-tags="selectedTags"
+        :show-all-tags="showAllTags"
+        :vote-remaining-sec="voteRemainingSec"
+        :vote-feedback="voteFeedback"
+        @toggle-tag="toggleTag"
+        @toggle-show-all="showAllTags = !showAllTags"
+        @clear-vote="clearMyVote"
+      />
     </template>
 
     <audio
@@ -330,8 +161,11 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import AdminConsole from "./components/AdminConsole.vue";
+import HistoryDrawer from "./components/HistoryDrawer.vue";
+import InfluenceDrawer from "./components/InfluenceDrawer.vue";
+import MenuDrawer from "./components/MenuDrawer.vue";
 import ReservationView from "./components/ReservationView.vue";
 
 const apiBase = import.meta.env.VITE_API_URL || "/api/v1";
@@ -376,41 +210,11 @@ const totalVotes = ref(0);
 const voteFeedback = ref("");
 const voteRemainingSec = ref(0);
 
-const activeMenuPanel = ref(null);
-const suggestionUrl = ref("");
-const suggestionTags = ref("");
-const suggestionSubmitting = ref(false);
-const suggestionFeedback = ref("");
-const suggestionOk = ref(false);
 const skipPending = ref(false);
 const skipFeedback = ref("");
 
-function localDateInputValue(d) {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-const minReserveDate = computed(() => localDateInputValue(new Date()));
-const maxReserveDate = computed(() => {
-  const d = new Date();
-  d.setDate(d.getDate() + 7);
-  return localDateInputValue(d);
-});
-const reserveDate = ref(localDateInputValue(new Date()));
-const reserveStartTime = ref("20:00");
-const reserveDurationMin = ref(60);
-const reservePseudo = ref("");
-const reserveRaison = ref("");
-const reserveContact = ref("");
-const reserveTags = ref([]);
-const reserveSubmitting = ref(false);
-const reserveFeedback = ref("");
-const reserveOk = ref(false);
 const upcomingSlots = ref([]);
 const agendaIndex = ref(0);
-const copyFeedback = ref("");
 let agendaRotateTimer = null;
 
 const currentAgendaText = computed(() => {
@@ -436,23 +240,6 @@ function loadSavedReservation() {
 }
 
 const savedReservation = ref(loadSavedReservation());
-
-const availableStartTimes = computed(() => {
-  const times = [];
-  const maxStartMin = 24 * 60 - reserveDurationMin.value;
-  for (let m = 12 * 60; m <= maxStartMin; m += 30) {
-    const hh = String(Math.floor(m / 60)).padStart(2, "0");
-    const mm = String(m % 60).padStart(2, "0");
-    times.push(`${hh}:${mm}`);
-  }
-  return times;
-});
-
-watch(availableStartTimes, (opts) => {
-  if (opts.length && !opts.includes(reserveStartTime.value)) {
-    reserveStartTime.value = opts[0];
-  }
-});
 
 const canonicalTags = [
   "afro",
@@ -561,15 +348,8 @@ function toggleEco() {
   isEco.value = !isEco.value;
   if (isEco.value) {
     activeDrawer.value = null;
-    activeMenuPanel.value = null;
   }
 }
-
-watch(activeDrawer, (next) => {
-  if (next !== "menu") {
-    activeMenuPanel.value = null;
-  }
-});
 
 function toggleMenuDrawer() {
   if (isEco.value) {
@@ -820,6 +600,25 @@ async function sendVote() {
   }
 }
 
+async function clearMyVote() {
+  clearTimeout(voteDebounce);
+  selectedTags.value = [];
+  clearInterval(voteTtlTimer);
+  voteRemainingSec.value = 0;
+  try {
+    const res = await fetch(`${apiBase}/votes/me`, {
+      method: "DELETE",
+      credentials: "include",
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    totalVotes.value = data.total_votes ?? 0;
+    voteFeedback.value = "";
+  } catch (err) {
+    voteFeedback.value = `Erreur vote : ${err.message}`;
+  }
+}
+
 async function fetchNowPlaying() {
   try {
     const res = await fetch(`${apiBase}/now-playing`);
@@ -828,24 +627,6 @@ async function fetchNowPlaying() {
   } catch {
     // silence
   }
-}
-
-function toggleReserveTag(tag) {
-  const idx = reserveTags.value.indexOf(tag);
-  if (idx >= 0) {
-    reserveTags.value.splice(idx, 1);
-  } else {
-    reserveTags.value.push(tag);
-  }
-}
-
-function formatHistoryTags(rawTags) {
-  if (!rawTags) return "";
-  return String(rawTags)
-    .split(",")
-    .map((t) => t.trim().toUpperCase())
-    .filter(Boolean)
-    .join(" · ");
 }
 
 function formatSlotRange(debutIso, finIso) {
@@ -871,114 +652,18 @@ async function fetchUpcomingSlots() {
   }
 }
 
-function toggleReservePanel() {
-  const opening = activeMenuPanel.value !== "reserve";
-  activeMenuPanel.value = opening ? "reserve" : null;
-  if (opening) {
-    savedReservation.value = loadSavedReservation();
-    fetchUpcomingSlots();
-  }
+function refreshUpcomingAndSaved() {
+  savedReservation.value = loadSavedReservation();
+  fetchUpcomingSlots();
 }
 
-async function copyReservationLink() {
-  if (!savedReservation.value?.capability_url) return;
-  const fullUrl = `${window.location.origin}${savedReservation.value.capability_url}`;
+function handleReservationSaved(saved) {
   try {
-    await navigator.clipboard.writeText(fullUrl);
-    copyFeedback.value = "LIEN COPIE";
-    setTimeout(() => {
-      copyFeedback.value = "";
-    }, 2000);
+    localStorage.setItem("radio_my_reservation", JSON.stringify(saved));
   } catch {
-    copyFeedback.value = fullUrl;
+    // ignore storage failure
   }
-}
-
-async function submitReservation() {
-  if (reserveSubmitting.value) return;
-  reserveSubmitting.value = true;
-  reserveFeedback.value = "";
-  reserveOk.value = false;
-  try {
-    const [y, m, d] = reserveDate.value.split("-").map(Number);
-    const [hh, mm] = reserveStartTime.value.split(":").map(Number);
-    const debut = new Date(y, m - 1, d, hh, mm, 0, 0);
-    const fin = new Date(debut.getTime() + reserveDurationMin.value * 60000);
-    const res = await fetch(`${apiBase}/creneaux`, {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        debut: debut.toISOString(),
-        fin: fin.toISOString(),
-        pseudo: reservePseudo.value.trim(),
-        raison: reserveRaison.value.trim(),
-        tags_focus: reserveTags.value,
-        contact: reserveContact.value.trim() || null,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
-
-    const saved = {
-      id: data.id,
-      token: data.token,
-      capability_url: data.capability_url,
-      debut: data.debut,
-      fin: data.fin,
-      pseudo: reservePseudo.value.trim(),
-      raison: reserveRaison.value.trim(),
-    };
-    try {
-      localStorage.setItem("radio_my_reservation", JSON.stringify(saved));
-    } catch {
-      // ignore storage failure
-    }
-    savedReservation.value = saved;
-    reservePseudo.value = "";
-    reserveRaison.value = "";
-    reserveContact.value = "";
-    reserveTags.value = [];
-    reserveOk.value = true;
-    reserveFeedback.value = `Créneau réservé ! Lien secret : ${window.location.origin}${data.capability_url}`;
-    await fetchUpcomingSlots();
-  } catch (err) {
-    reserveOk.value = false;
-    reserveFeedback.value = `Erreur réservation : ${err.message}`;
-  } finally {
-    reserveSubmitting.value = false;
-  }
-}
-
-async function submitSuggestion() {
-  const url = suggestionUrl.value.trim();
-  if (!url || suggestionSubmitting.value) return;
-  suggestionSubmitting.value = true;
-  suggestionFeedback.value = "";
-  suggestionOk.value = false;
-  try {
-    const res = await fetch(`${apiBase}/suggestions`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        youtube_url: url,
-        tags: suggestionTags.value.trim() || null,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data.detail || `HTTP ${res.status}`);
-    }
-    suggestionUrl.value = "";
-    suggestionTags.value = "";
-    suggestionOk.value = true;
-    suggestionFeedback.value = "Proposition enregistrée pour validation.";
-  } catch (err) {
-    suggestionOk.value = false;
-    suggestionFeedback.value = `Erreur proposition : ${err.message}`;
-  } finally {
-    suggestionSubmitting.value = false;
-  }
+  savedReservation.value = saved;
 }
 
 async function triggerPublicSkip() {
@@ -1200,7 +885,7 @@ onBeforeUnmount(() => {
 });
 </script>
 
-<style scoped>
+<style>
 .app-shell {
   min-height: 100vh;
   min-height: 100dvh;
@@ -1492,8 +1177,6 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: flex-start;
   gap: 0.75rem;
-}
-.menu-section + .menu-section {
   border-top: 1px solid rgba(244, 228, 193, 0.25);
   padding-top: 0.9rem;
 }
@@ -1564,6 +1247,24 @@ onBeforeUnmount(() => {
 }
 .feedback-ok {
   color: #f4e4c1;
+}
+.influence-hint {
+  margin: 0 0 0.85rem;
+  font-size: 0.92rem;
+  opacity: 0.8;
+}
+.vote-meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  margin-bottom: 0.5rem;
+}
+.vote-ttl {
+  font-size: 0.85rem;
+  letter-spacing: 0.08em;
+  opacity: 0.85;
 }
 .tag-cloud {
   display: flex;

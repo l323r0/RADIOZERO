@@ -6,6 +6,8 @@
 *.key
 
 # Bases de données & Dumps
+backups/
+catalog_graph.html
 *.sql.gz
 *.dump
 *.sqlite

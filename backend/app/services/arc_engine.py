@@ -33,7 +33,7 @@ COOLDOWN_TITRE = timedelta(hours=4)
 MAX_ARTISTE_HIST = (2, 15)  # Max 2 occurrences sur 15 derniers titres
 
 ALPHA_DERIVE = 0.0
-ALPHA_CRENEAU = 0.7
+ALPHA_CRENEAU = 0.8
 
 BONUS_ECART_CULT = 0.20
 BONUS_NOUVEAUTE = 0.20

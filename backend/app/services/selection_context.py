@@ -11,7 +11,7 @@ from app.models.track import Creneau, PlayHistory
 logger = logging.getLogger("radio.selection_context")
 
 ALPHA_DERIVE = 0.0
-ALPHA_CRENEAU = 0.7
+ALPHA_CRENEAU = 0.8
 RAMPE_SORTIE_SEC = 600
 
 

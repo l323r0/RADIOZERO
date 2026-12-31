@@ -90,7 +90,7 @@ COOLDOWN_TITRE      = 4h
 MAX_ARTISTE_HIST    = (2, 15)   # Max 2 occurrences sur 15 derniers titres
 
 ALPHA_DERIVE        = 0.0
-ALPHA_CRENEAU       = 0.7       # 70% créneau / 30% public
+ALPHA_CRENEAU       = 0.8       # 80% créneau / 20% public
 CHECKIN_FENETRE_SEC = 3600      # Fenêtre check-in ouverte de T-60 min à T-0
 RAMPE_SORTIE_SEC    = 600       # Glissement linéaire de sortie sur les 10 dernières min
 

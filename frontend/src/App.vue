@@ -46,150 +46,157 @@
         </p>
 
         <div class="menu-actions">
-          <button
-            type="button"
-            class="cloud-tag menu-action-btn"
-            :class="{ active: activeMenuPanel === 'suggest' }"
-            :aria-expanded="activeMenuPanel === 'suggest'"
-            @click="activeMenuPanel = activeMenuPanel === 'suggest' ? null : 'suggest'"
-          >
-            PROPOSER UN SON ?
-          </button>
-          <button
-            type="button"
-            class="cloud-tag menu-action-btn"
-            :class="{ active: activeMenuPanel === 'reserve' }"
-            :aria-expanded="activeMenuPanel === 'reserve'"
-            @click="toggleReservePanel"
-          >
-            RESERVER UN CRENEAU ?
-          </button>
-        </div>
-
-        <form v-if="activeMenuPanel === 'suggest'" class="suggest-form" @submit.prevent="submitSuggestion()">
-          <input
-            v-model="suggestionUrl"
-            type="url"
-            class="gate-input"
-            placeholder="LIEN YT"
-            required
-          />
-          <input
-            v-model="suggestionTags"
-            type="text"
-            class="gate-input"
-            placeholder="TAGS FACULTATIF"
-            maxlength="255"
-          />
-          <button
-            type="submit"
-            class="play-btn"
-            :disabled="suggestionSubmitting"
-          >
-            {{ suggestionSubmitting ? "ENVOI..." : "ENVOYER" }}
-          </button>
-        </form>
-        <p
-          v-if="activeMenuPanel === 'suggest' && suggestionFeedback"
-          class="feedback"
-          :class="{ 'feedback-ok': suggestionOk }"
-        >
-          {{ suggestionFeedback }}
-        </p>
-
-        <div v-if="activeMenuPanel === 'reserve'" class="reserve-panel">
-          <div v-if="savedReservation" class="saved-res-box">
-            <p class="menu-text">
-              <strong>MA RESERVATION :</strong>
-              {{ formatSlotRange(savedReservation.debut, savedReservation.fin) }} — {{ savedReservation.raison }}
-            </p>
-            <div class="saved-res-actions">
-              <a :href="savedReservation.capability_url" class="cloud-tag">OUVRIR / CHECK-IN</a>
-              <button type="button" class="cloud-tag" @click="copyReservationLink">
-                {{ copyFeedback || "COPIER LE LIEN" }}
-              </button>
-            </div>
-          </div>
-
-          <div v-if="upcomingSlots.length" class="upcoming-slots">
-            <p class="slot-section-label">CRENEAUX DEJA RESERVES (7 JOURS)</p>
-            <ul class="slot-list">
-              <li v-for="slot in upcomingSlots" :key="slot.id">
-                {{ formatSlotRange(slot.debut, slot.fin) }} · {{ slot.pseudo }} — {{ slot.raison }}
-              </li>
-            </ul>
-          </div>
-
-          <form class="reserve-form" @submit.prevent="submitReservation">
-            <div class="reserve-row">
-              <input
-                v-model="reserveDate"
-                type="date"
-                class="gate-input"
-                :min="minReserveDate"
-                :max="maxReserveDate"
-                required
-              />
-              <select v-model="reserveStartTime" class="gate-input" required>
-                <option v-for="opt in availableStartTimes" :key="opt" :value="opt">
-                  {{ opt }}
-                </option>
-              </select>
-              <select v-model.number="reserveDurationMin" class="gate-input" required>
-                <option :value="30">30 MIN</option>
-                <option :value="60">1 H</option>
-                <option :value="90">1 H 30</option>
-                <option :value="120">2 H</option>
-              </select>
-            </div>
-            <div class="reserve-row">
-              <input
-                v-model="reservePseudo"
-                type="text"
-                class="gate-input"
-                placeholder="PSEUDO"
-                maxlength="150"
-                required
-              />
-              <input
-                v-model="reserveRaison"
-                type="text"
-                class="gate-input"
-                placeholder="RAISON / THEME"
-                maxlength="255"
-                required
-              />
-              <input
-                v-model="reserveContact"
-                type="text"
-                class="gate-input"
-                placeholder="CONTACT (FACULTATIF)"
-                maxlength="255"
-              />
-            </div>
-
-            <p class="slot-section-label">TAGS FOCUS (FACULTATIF, >= 15 TITRES/H)</p>
-            <div class="tag-cloud">
-              <button
-                v-for="tag in canonicalTags"
-                :key="tag"
-                type="button"
-                class="cloud-tag"
-                :class="{ selected: reserveTags.includes(tag) }"
-                @click="toggleReserveTag(tag)"
-              >
-                {{ tag }}
-              </button>
-            </div>
-
-            <button type="submit" class="play-btn" :disabled="reserveSubmitting">
-              {{ reserveSubmitting ? "RESERVATION..." : "RESERVER" }}
+          <div class="menu-section">
+            <button
+              type="button"
+              class="cloud-tag menu-action-btn"
+              :class="{ active: activeMenuPanel === 'suggest' }"
+              :aria-expanded="activeMenuPanel === 'suggest'"
+              @click="activeMenuPanel = activeMenuPanel === 'suggest' ? null : 'suggest'"
+            >
+              PROPOSER UN SON ?
             </button>
-          </form>
 
-          <p v-if="reserveFeedback" class="feedback" :class="{ 'feedback-ok': reserveOk }">
-            {{ reserveFeedback }}
-          </p>
+            <div v-if="activeMenuPanel === 'suggest'" class="menu-subpanel">
+              <form class="suggest-form" @submit.prevent="submitSuggestion()">
+                <input
+                  v-model="suggestionUrl"
+                  type="url"
+                  class="gate-input"
+                  placeholder="LIEN YT"
+                  required
+                />
+                <input
+                  v-model="suggestionTags"
+                  type="text"
+                  class="gate-input"
+                  placeholder="TAGS FACULTATIF"
+                  maxlength="255"
+                />
+                <button
+                  type="submit"
+                  class="play-btn"
+                  :disabled="suggestionSubmitting"
+                >
+                  {{ suggestionSubmitting ? "ENVOI..." : "ENVOYER" }}
+                </button>
+              </form>
+              <p
+                v-if="suggestionFeedback"
+                class="feedback"
+                :class="{ 'feedback-ok': suggestionOk }"
+              >
+                {{ suggestionFeedback }}
+              </p>
+            </div>
+          </div>
+
+          <div class="menu-section">
+            <button
+              type="button"
+              class="cloud-tag menu-action-btn"
+              :class="{ active: activeMenuPanel === 'reserve' }"
+              :aria-expanded="activeMenuPanel === 'reserve'"
+              @click="toggleReservePanel"
+            >
+              RESERVER UN CRENEAU ?
+            </button>
+
+            <div v-if="activeMenuPanel === 'reserve'" class="menu-subpanel reserve-panel">
+              <div v-if="savedReservation" class="saved-res-box">
+                <p class="menu-text">
+                  <strong>MA RESERVATION :</strong>
+                  {{ formatSlotRange(savedReservation.debut, savedReservation.fin) }} — {{ savedReservation.raison }}
+                </p>
+                <div class="saved-res-actions">
+                  <a :href="savedReservation.capability_url" class="cloud-tag">OUVRIR / CHECK-IN</a>
+                  <button type="button" class="cloud-tag" @click="copyReservationLink">
+                    {{ copyFeedback || "COPIER LE LIEN" }}
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="upcomingSlots.length" class="upcoming-slots">
+                <p class="slot-section-label">CRENEAUX DEJA RESERVES (7 JOURS)</p>
+                <ul class="slot-list">
+                  <li v-for="slot in upcomingSlots" :key="slot.id">
+                    {{ formatSlotRange(slot.debut, slot.fin) }} · {{ slot.pseudo }} — {{ slot.raison }}
+                  </li>
+                </ul>
+              </div>
+
+              <form class="reserve-form" @submit.prevent="submitReservation">
+                <div class="reserve-row">
+                  <input
+                    v-model="reserveDate"
+                    type="date"
+                    class="gate-input"
+                    :min="minReserveDate"
+                    :max="maxReserveDate"
+                    required
+                  />
+                  <select v-model="reserveStartTime" class="gate-input" required>
+                    <option v-for="opt in availableStartTimes" :key="opt" :value="opt">
+                      {{ opt }}
+                    </option>
+                  </select>
+                  <select v-model.number="reserveDurationMin" class="gate-input" required>
+                    <option :value="30">30 MIN</option>
+                    <option :value="60">1 H</option>
+                    <option :value="90">1 H 30</option>
+                    <option :value="120">2 H</option>
+                  </select>
+                </div>
+                <div class="reserve-row">
+                  <input
+                    v-model="reservePseudo"
+                    type="text"
+                    class="gate-input"
+                    placeholder="PSEUDO"
+                    maxlength="150"
+                    required
+                  />
+                  <input
+                    v-model="reserveRaison"
+                    type="text"
+                    class="gate-input"
+                    placeholder="RAISON / THEME"
+                    maxlength="255"
+                    required
+                  />
+                  <input
+                    v-model="reserveContact"
+                    type="text"
+                    class="gate-input"
+                    placeholder="CONTACT (FACULTATIF)"
+                    maxlength="255"
+                  />
+                </div>
+
+                <p class="slot-section-label">TAGS FOCUS (FACULTATIF, >= 15 TITRES/H)</p>
+                <div class="tag-cloud">
+                  <button
+                    v-for="tag in canonicalTags"
+                    :key="tag"
+                    type="button"
+                    class="cloud-tag"
+                    :class="{ selected: reserveTags.includes(tag) }"
+                    @click="toggleReserveTag(tag)"
+                  >
+                    {{ tag }}
+                  </button>
+                </div>
+
+                <button type="submit" class="play-btn" :disabled="reserveSubmitting">
+                  {{ reserveSubmitting ? "RESERVATION..." : "RESERVER" }}
+                </button>
+              </form>
+
+              <p v-if="reserveFeedback" class="feedback" :class="{ 'feedback-ok': reserveOk }">
+                {{ reserveFeedback }}
+              </p>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -1476,9 +1483,25 @@ onBeforeUnmount(() => {
 }
 .menu-actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
+  flex-direction: column;
+  gap: 0.9rem;
   margin-top: 1.25rem;
+}
+.menu-section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+.menu-section + .menu-section {
+  border-top: 1px solid rgba(244, 228, 193, 0.25);
+  padding-top: 0.9rem;
+}
+.menu-subpanel {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid rgba(244, 228, 193, 0.4);
+  padding: 0.9rem;
 }
 .menu-action-btn.active {
   background: #f4e4c1;
@@ -1488,7 +1511,6 @@ onBeforeUnmount(() => {
   margin-top: 1rem;
 }
 .reserve-panel {
-  margin-top: 1.1rem;
   display: flex;
   flex-direction: column;
   gap: 1rem;
@@ -1535,7 +1557,6 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
-  margin-top: 1rem;
   align-items: stretch;
 }
 .suggest-form .play-btn {

@@ -1,0 +1,630 @@
+#!/usr/bin/env python3
+"""
+Exporte un graphe interactif (HTML autonome) des interactions entre les titres :
+- Couche structurelle : MatchMatrix (liens forts Top-K / seuil)
+- Couche vécue : transitions réelles issues de play_history
+- Métriques : communautés (Label Propagation), ponts (Brandes betweenness), hubs et isolés.
+
+Usage depuis l'hôte :
+  docker compose exec -T backend python3 - --stdout < scripts/export_catalog_graph.py > catalog_graph.html
+"""
+import argparse
+import asyncio
+from collections import Counter, defaultdict, deque
+import json
+import random
+import sys
+from typing import Dict, List, Set, Tuple
+
+from sqlalchemy import select
+
+from app.core.database import AsyncSessionLocal
+from app.models.track import PlayHistory, Track
+from app.services.match_matrix import MatchMatrix
+
+
+CLUSTER_PALETTE = [
+    "#e02418",  # rouge radio-zero
+    "#f4e4c1",  # crème
+    "#4ecdc4",  # turquoise
+    "#ffbe0b",  # or
+    "#8338ec",  # violet
+    "#fb5607",  # orange
+    "#3a86ff",  # bleu
+    "#06d6a0",  # vert menthe
+    "#ff006e",  # magenta
+    "#a8dadc",  # bleu clair
+    "#ffd166",  # jaune doux
+    "#c77dff",  # lavande
+]
+
+
+def _brandes_betweenness(nodes: List[int], adj: Dict[int, Set[int]]) -> Dict[int, float]:
+    """Centralité d'intermédiarité exacte (Brandes) sur graphe non orienté."""
+    cb: Dict[int, float] = {v: 0.0 for v in nodes}
+    for s in nodes:
+        stack: List[int] = []
+        pred: Dict[int, List[int]] = {w: [] for w in nodes}
+        sigma: Dict[int, int] = {w: 0 for w in nodes}
+        sigma[s] = 1
+        dist: Dict[int, int] = {w: -1 for w in nodes}
+        dist[s] = 0
+        q: deque[int] = deque([s])
+        while q:
+            v = q.popleft()
+            stack.append(v)
+            for w in adj[v]:
+                if dist[w] < 0:
+                    q.append(w)
+                    dist[w] = dist[v] + 1
+                if dist[w] == dist[v] + 1:
+                    sigma[w] += sigma[v]
+                    pred[w].append(v)
+        delta: Dict[int, float] = {w: 0.0 for w in nodes}
+        while stack:
+            w = stack.pop()
+            for v in pred[w]:
+                if sigma[w] > 0:
+                    delta[v] += (sigma[v] / sigma[w]) * (1.0 + delta[w])
+            if w != s:
+                cb[w] += delta[w]
+    n = len(nodes)
+    norm = 1.0 / ((n - 1) * (n - 2)) if n > 2 else 1.0
+    return {v: round(val * norm, 6) for v, val in cb.items()}
+
+
+def _label_propagation(
+    nodes: List[int],
+    weighted_adj: Dict[int, List[Tuple[int, float]]],
+    seed: int = 42,
+) -> Dict[int, int]:
+    """Détection de communautés simple et déterministe par propagation de labels."""
+    rng = random.Random(seed)
+    labels = {v: v for v in nodes}
+    order = list(nodes)
+    for _ in range(25):
+        rng.shuffle(order)
+        changed = False
+        for v in order:
+            nbrs = weighted_adj.get(v)
+            if not nbrs:
+                continue
+            scores: Dict[int, float] = defaultdict(float)
+            for u, w in nbrs:
+                scores[labels[u]] += w
+            best_label = max(scores.items(), key=lambda kv: (kv[1], -kv[0]))[0]
+            if best_label != labels[v]:
+                labels[v] = best_label
+                changed = True
+        if not changed:
+            break
+    # Re-numérotation par taille décroissante
+    counts = Counter(labels.values())
+    remap = {lbl: idx for idx, (lbl, _) in enumerate(counts.most_common())}
+    return {v: remap[lbl] for v, lbl in labels.items()}
+
+
+def _build_html(payload: dict) -> str:
+    data_json = json.dumps(payload, ensure_ascii=False)
+    return f"""<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Radio-Zero — Cartographie du Catalogue ({payload['stats']['total_tracks']} titres)</title>
+  <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+  <style>
+    * {{ box-sizing: border-box; }}
+    html, body {{
+      margin: 0; padding: 0; height: 100%; width: 100%;
+      background: #000000; color: #f4e4c1;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      overflow: hidden;
+    }}
+    .layout {{
+      display: grid;
+      grid-template-columns: 1fr 370px;
+      height: 100vh;
+      width: 100vw;
+    }}
+    #graph-wrap {{
+      position: relative;
+      border-right: 1px solid rgba(244, 228, 193, 0.25);
+    }}
+    #network {{
+      width: 100%;
+      height: 100%;
+    }}
+    .toolbar {{
+      position: absolute;
+      top: 12px; left: 12px; right: 12px;
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+      background: rgba(0, 0, 0, 0.86);
+      border: 1px solid rgba(244, 228, 193, 0.35);
+      padding: 8px 10px;
+      z-index: 10;
+      font-size: 12px;
+    }}
+    .toolbar label {{ display: flex; align-items: center; gap: 6px; }}
+    .toolbar select, .toolbar input[type="text"], .toolbar button {{
+      background: #0b0b0b; color: #f4e4c1;
+      border: 1px solid rgba(244, 228, 193, 0.45);
+      padding: 4px 8px; font-family: inherit; font-size: 12px;
+    }}
+    .toolbar button {{ cursor: pointer; }}
+    .toolbar button.active {{ background: #e02418; border-color: #e02418; color: #fff; }}
+    .sidebar {{
+      height: 100vh;
+      overflow-y: auto;
+      padding: 14px;
+      font-size: 12px;
+      line-height: 1.45;
+      background: #050505;
+    }}
+    h1 {{
+      margin: 0 0 8px; font-size: 15px; letter-spacing: 0.08em;
+      color: #f4e4c1; text-transform: uppercase;
+      border-bottom: 1px solid #e02418; padding-bottom: 6px;
+    }}
+    h2 {{
+      margin: 14px 0 6px; font-size: 12px; letter-spacing: 0.06em;
+      text-transform: uppercase; color: #e02418;
+    }}
+    .stat-grid {{
+      display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+      margin-bottom: 10px;
+    }}
+    .stat-box {{
+      border: 1px solid rgba(244, 228, 193, 0.25);
+      padding: 6px 8px;
+    }}
+    .stat-box strong {{ display: block; font-size: 15px; color: #fff; }}
+    .list {{ list-style: none; margin: 0; padding: 0; }}
+    .list li {{
+      padding: 4px 6px;
+      border-bottom: 1px solid rgba(244, 228, 193, 0.12);
+      cursor: pointer;
+    }}
+    .list li:hover {{ background: rgba(244, 228, 193, 0.1); }}
+    .muted {{ color: rgba(244, 228, 193, 0.65); font-size: 11px; }}
+    .badge {{
+      display: inline-block; padding: 1px 5px; font-size: 10px;
+      border: 1px solid rgba(244, 228, 193, 0.35); margin-right: 4px;
+    }}
+    .detail-box {{
+      border: 1px solid #f4e4c1;
+      padding: 8px 10px;
+      margin-bottom: 10px;
+      background: #0c0c0c;
+    }}
+    .cluster-dot {{
+      display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px;
+    }}
+  </style>
+</head>
+<body>
+<div class="layout">
+  <div id="graph-wrap">
+    <div class="toolbar">
+      <button id="btn-mode-match" class="active">Potentiel (MatchMatrix)</button>
+      <button id="btn-mode-history">Historique réel</button>
+      <label>
+        Seuil: <span id="thresh-val">0.72</span>
+        <input id="thresh-slider" type="range" min="0.65" max="0.86" step="0.01" value="0.72" />
+      </label>
+      <label>
+        Tag:
+        <select id="tag-filter"><option value="">Tous</option></select>
+      </label>
+      <input id="search-input" type="text" placeholder="Rechercher titre / artiste..." />
+      <button id="btn-reset">Tout afficher</button>
+      <button id="btn-physics">Physique ON/OFF</button>
+    </div>
+    <div id="network"></div>
+  </div>
+  <aside class="sidebar">
+    <h1>Cartographie Radio-Zero</h1>
+    <div class="stat-grid">
+      <div class="stat-box"><strong>{payload['stats']['total_tracks']}</strong>Titres actifs</div>
+      <div class="stat-box"><strong>{payload['stats']['strong_edges']}</strong>Liens forts (&ge;0.72)</div>
+      <div class="stat-box"><strong>{payload['stats']['clusters']}</strong>Groupes détectés</div>
+      <div class="stat-box"><strong>{payload['stats']['history_transitions']}</strong>Transitions vécues</div>
+    </div>
+
+    <div id="selected-panel" class="detail-box" style="display:none;"></div>
+
+    <h2>Groupes musicaux (clusters)</h2>
+    <ul id="cluster-list" class="list"></ul>
+
+    <h2>Top 12 Ponts (relient les univers)</h2>
+    <ul id="bridge-list" class="list"></ul>
+
+    <h2>Top 12 Hubs (les plus compatibles)</h2>
+    <ul id="hub-list" class="list"></ul>
+
+    <h2>Titres les plus isolés</h2>
+    <ul id="isolated-list" class="list"></ul>
+  </aside>
+</div>
+
+<script>
+const DATA = {data_json};
+const nodeMap = new Map(DATA.nodes.map(n => [n.id, n]));
+
+const tagSelect = document.getElementById("tag-filter");
+DATA.all_tags.forEach(t => {{
+  const opt = document.createElement("option");
+  opt.value = t; opt.textContent = t;
+  tagSelect.appendChild(opt);
+}});
+
+let currentMode = "match";
+let currentThreshold = 0.72;
+let currentTag = "";
+let physicsEnabled = true;
+
+const visNodes = new vis.DataSet(DATA.nodes.map(n => ({{
+  id: n.id,
+  label: n.short_label,
+  title: `${{n.titre}} — ${{n.artiste}}\\nTags: ${{n.tags}}\\nBPM: ${{n.bpm || '?'}} | Camelot: ${{n.camelot || '?'}}\\nPont: ${{n.betweenness.toFixed(4)}} | Voisins(>=0.72): ${{n.degree}}`,
+  color: {{
+    background: n.color,
+    border: "#f4e4c1",
+    highlight: {{ background: "#ffffff", border: "#e02418" }},
+  }},
+  size: Math.max(8, Math.min(34, 8 + n.betweenness * 260 + n.degree * 0.45)),
+  font: {{ color: "#f4e4c1", size: 10 }},
+}})));
+
+const visEdges = new vis.DataSet([]);
+
+function rebuildEdges() {{
+  const list = [];
+  if (currentMode === "match") {{
+    const seen = new Set();
+    for (const e of DATA.match_edges) {{
+      if (e.score < currentThreshold) continue;
+      if (currentTag && !nodeMatchesTag(e.from, currentTag) && !nodeMatchesTag(e.to, currentTag)) continue;
+      const key = e.from < e.to ? `${{e.from}}-${{e.to}}` : `${{e.to}}-${{e.from}}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push({{
+        id: key,
+        from: e.from,
+        to: e.to,
+        width: 0.6 + (e.score - 0.65) * 10,
+        color: {{ color: "rgba(244, 228, 193, 0.22)", highlight: "#e02418" }},
+      }});
+    }}
+  }} else {{
+    for (const e of DATA.history_edges) {{
+      if (currentTag && !nodeMatchesTag(e.from, currentTag) && !nodeMatchesTag(e.to, currentTag)) continue;
+      list.push({{
+        id: `h-${{e.from}}-${{e.to}}`,
+        from: e.from,
+        to: e.to,
+        arrows: "to",
+        width: Math.min(6, 1 + e.count * 1.2),
+        color: {{ color: "rgba(224, 36, 24, 0.55)", highlight: "#ffffff" }},
+      }});
+    }}
+  }}
+  visEdges.clear();
+  visEdges.add(list);
+}}
+
+function nodeMatchesTag(id, tag) {{
+  const n = nodeMap.get(id);
+  return n && n.tag_list.includes(tag);
+}}
+
+function applyNodeFilter() {{
+  const q = document.getElementById("search-input").value.trim().toLowerCase();
+  const updates = DATA.nodes.map(n => {{
+    const matchTag = !currentTag || n.tag_list.includes(currentTag);
+    const matchSearch = !q || n.titre.toLowerCase().includes(q) || n.artiste.toLowerCase().includes(q);
+    const visible = matchTag && matchSearch;
+    return {{
+      id: n.id,
+      opacity: visible ? 1.0 : 0.1,
+      font: {{ color: visible ? "#f4e4c1" : "rgba(244,228,193,0.15)", size: 10 }},
+    }};
+  }});
+  visNodes.update(updates);
+}}
+
+const container = document.getElementById("network");
+const network = new vis.Network(
+  container,
+  {{ nodes: visNodes, edges: visEdges }},
+  {{
+    physics: {{
+      solver: "barnesHut",
+      barnesHut: {{ gravitationalConstant: -4200, springLength: 115, springConstant: 0.025, damping: 0.25 }},
+      stabilization: {{ iterations: 180 }},
+    }},
+    interaction: {{ hover: true, tooltipDelay: 120 }},
+  }}
+);
+
+network.once("stabilizationIterationsDone", () => {{
+  physicsEnabled = false;
+  network.setOptions({{ physics: false }});
+}});
+
+rebuildEdges();
+
+function focusNode(id) {{
+  const n = nodeMap.get(id);
+  if (!n) return;
+  network.selectNodes([id]);
+  network.focus(id, {{ scale: 1.35, animation: {{ duration: 350 }} }});
+  const panel = document.getElementById("selected-panel");
+  const nbrs = DATA.match_edges
+    .filter(e => e.from === id || e.to === id)
+    .map(e => ({{ other: e.from === id ? e.to : e.from, score: e.score }}))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 10);
+
+  const uniqueNbrs = [];
+  const seen = new Set();
+  for (const item of nbrs) {{
+    if (seen.has(item.other)) continue;
+    seen.add(item.other);
+    uniqueNbrs.push(item);
+  }}
+
+  panel.style.display = "block";
+  panel.innerHTML = `
+    <div><span class="cluster-dot" style="background:${{n.color}}"></span><strong>${{n.titre}}</strong></div>
+    <div class="muted">${{n.artiste}} · BPM ${{n.bpm || '?'}} · Camelot ${{n.camelot || '?'}}</div>
+    <div style="margin:4px 0;"><span class="badge">${{n.tags}}</span></div>
+    <div class="muted">Pont: ${{n.betweenness.toFixed(4)}} · Voisins(&ge;0.72): ${{n.degree}} · Diffusions: ${{n.play_count}}</div>
+    <div style="margin-top:6px;"><strong>Top voisins MatchMatrix :</strong></div>
+    <ul class="list" id="nbr-list"></ul>
+  `;
+  const ul = document.getElementById("nbr-list");
+  uniqueNbrs.forEach(item => {{
+    const o = nodeMap.get(item.other);
+    if (!o) return;
+    const li = document.createElement("li");
+    li.innerHTML = `<strong>${{item.score.toFixed(3)}}</strong> · ${{o.titre}} <span class="muted">(${{o.tags}})</span>`;
+    li.onclick = () => focusNode(o.id);
+    ul.appendChild(li);
+  }});
+}}
+
+network.on("click", params => {{
+  if (params.nodes.length) focusNode(params.nodes[0]);
+}});
+
+function populateSidebarList(elId, items, formatter) {{
+  const ul = document.getElementById(elId);
+  items.forEach(item => {{
+    const li = document.createElement("li");
+    li.innerHTML = formatter(item);
+    li.onclick = () => focusNode(item.id);
+    ul.appendChild(li);
+  }});
+}}
+
+const clusterUl = document.getElementById("cluster-list");
+DATA.clusters.forEach(c => {{
+  const li = document.createElement("li");
+  li.innerHTML = `<span class="cluster-dot" style="background:${{c.color}}"></span><strong>${{c.count}} titres</strong> · ${{c.top_tags.join(", ")}}`;
+  li.onclick = () => {{
+    tagSelect.value = c.top_tags[0] || "";
+    currentTag = tagSelect.value;
+    rebuildEdges();
+    applyNodeFilter();
+  }};
+  clusterUl.appendChild(li);
+}});
+
+populateSidebarList("bridge-list", DATA.top_bridges, n =>
+  `<span class="cluster-dot" style="background:${{n.color}}"></span><strong>${{n.titre}}</strong> <span class="muted">(${{n.tags}}) · ${{n.betweenness.toFixed(4)}}</span>`
+);
+populateSidebarList("hub-list", DATA.top_hubs, n =>
+  `<span class="cluster-dot" style="background:${{n.color}}"></span><strong>${{n.titre}}</strong> <span class="muted">(${{n.tags}}) · ${{n.degree}} voisins</span>`
+);
+populateSidebarList("isolated-list", DATA.isolated, n =>
+  `<span class="cluster-dot" style="background:${{n.color}}"></span><strong>${{n.titre}}</strong> <span class="muted">(${{n.tags}}) · max ${{n.max_score.toFixed(3)}}</span>`
+);
+
+document.getElementById("btn-mode-match").onclick = () => {{
+  currentMode = "match";
+  document.getElementById("btn-mode-match").classList.add("active");
+  document.getElementById("btn-mode-history").classList.remove("active");
+  rebuildEdges();
+}};
+document.getElementById("btn-mode-history").onclick = () => {{
+  currentMode = "history";
+  document.getElementById("btn-mode-history").classList.add("active");
+  document.getElementById("btn-mode-match").classList.remove("active");
+  rebuildEdges();
+}};
+document.getElementById("thresh-slider").oninput = e => {{
+  currentThreshold = parseFloat(e.target.value);
+  document.getElementById("thresh-val").textContent = currentThreshold.toFixed(2);
+  rebuildEdges();
+}};
+tagSelect.onchange = e => {{
+  currentTag = e.target.value;
+  rebuildEdges();
+  applyNodeFilter();
+}};
+document.getElementById("search-input").oninput = () => applyNodeFilter();
+document.getElementById("btn-reset").onclick = () => {{
+  currentTag = "";
+  tagSelect.value = "";
+  document.getElementById("search-input").value = "";
+  document.getElementById("selected-panel").style.display = "none";
+  rebuildEdges();
+  applyNodeFilter();
+  network.fit({{ animation: {{ duration: 300 }} }});
+}};
+document.getElementById("btn-physics").onclick = () => {{
+  physicsEnabled = !physicsEnabled;
+  network.setOptions({{ physics: physicsEnabled }});
+}};
+</script>
+</body>
+</html>
+"""
+
+
+async def generate_graph(stdout_mode: bool, out_path: str) -> None:
+    async with AsyncSessionLocal() as session:
+        res_t = await session.execute(select(Track).where(Track.is_available == True))
+        tracks = list(res_t.scalars().all())
+        res_h = await session.execute(select(PlayHistory).order_by(PlayHistory.played_at.asc()))
+        history = list(res_h.scalars().all())
+
+    mm = MatchMatrix()
+    mm.build(tracks)
+
+    track_ids = [int(t.id) for t in tracks]
+    track_id_set = set(track_ids)
+
+    # Arêtes MatchMatrix : Top-8 par morceau avec score >= 0.65
+    match_edges = []
+    adj_strong: Dict[int, Set[int]] = {tid: set() for tid in track_ids}
+    weighted_adj: Dict[int, List[Tuple[int, float]]] = {tid: [] for tid in track_ids}
+    max_scores: Dict[int, float] = {}
+
+    for tid in track_ids:
+        neighbors = []
+        for other_id in track_ids:
+            if other_id == tid:
+                continue
+            sc = float(mm.get(tid, other_id))
+            neighbors.append((other_id, sc))
+        neighbors.sort(key=lambda x: x[1], reverse=True)
+        max_scores[tid] = neighbors[0][1] if neighbors else 0.0
+
+        for other_id, sc in neighbors[:8]:
+            if sc >= 0.65:
+                match_edges.append({"from": tid, "to": other_id, "score": round(sc, 4)})
+            if sc >= 0.72:
+                adj_strong[tid].add(other_id)
+                adj_strong[other_id].add(tid)
+                weighted_adj[tid].append((other_id, sc))
+                weighted_adj[other_id].append((tid, sc))
+
+    # Centralité & communautés sur les liens forts (>= 0.72)
+    betweenness = _brandes_betweenness(track_ids, adj_strong)
+    communities = _label_propagation(track_ids, weighted_adj)
+
+    # Transitions vécues play_history
+    hist_counts: Counter[Tuple[int, int]] = Counter()
+    prev_id = None
+    for row in history:
+        if row.track_id is None:
+            prev_id = None
+            continue
+        cur_id = int(row.track_id)
+        if cur_id not in track_id_set:
+            prev_id = None
+            continue
+        if prev_id is not None and prev_id != cur_id:
+            hist_counts[(prev_id, cur_id)] += 1
+        prev_id = cur_id
+
+    history_edges = [
+        {"from": a, "to": b, "count": cnt}
+        for (a, b), cnt in hist_counts.most_common()
+    ]
+
+    # Résumé des communautés
+    cluster_tracks: Dict[int, List[Track]] = defaultdict(list)
+    for t in tracks:
+        cluster_tracks[communities[int(t.id)]].append(t)
+
+    clusters_info = []
+    for cid, items in sorted(cluster_tracks.items(), key=lambda kv: len(kv[1]), reverse=True):
+        if len(items) < 2:
+            continue
+        tag_c = Counter()
+        for t in items:
+            for tg in (t.tags or "").split(","):
+                tg = tg.strip().lower()
+                if tg:
+                    tag_c[tg] += 1
+        clusters_info.append({
+            "id": cid,
+            "count": len(items),
+            "color": CLUSTER_PALETTE[cid % len(CLUSTER_PALETTE)],
+            "top_tags": [k for k, _ in tag_c.most_common(3)],
+        })
+
+    all_tags = sorted({
+        tg.strip().lower()
+        for t in tracks
+        for tg in (t.tags or "").split(",")
+        if tg.strip()
+    })
+
+    nodes_data = []
+    for t in tracks:
+        tid = int(t.id)
+        cid = communities[tid]
+        tag_list = [tg.strip().lower() for tg in (t.tags or "").split(",") if tg.strip()]
+        nodes_data.append({
+            "id": tid,
+            "titre": t.titre,
+            "artiste": t.artiste,
+            "short_label": t.titre[:22] + ("…" if len(t.titre) > 22 else ""),
+            "tags": ", ".join(tag_list),
+            "tag_list": tag_list,
+            "bpm": round(float(t.bpm), 1) if t.bpm else None,
+            "camelot": t.camelot,
+            "play_count": int(t.play_count or 0),
+            "cluster": cid,
+            "color": CLUSTER_PALETTE[cid % len(CLUSTER_PALETTE)],
+            "degree": len(adj_strong[tid]),
+            "betweenness": betweenness[tid],
+            "max_score": round(max_scores[tid], 4),
+        })
+
+    top_bridges = sorted(nodes_data, key=lambda n: n["betweenness"], reverse=True)[:12]
+    top_hubs = sorted(nodes_data, key=lambda n: (n["degree"], n["max_score"]), reverse=True)[:12]
+    isolated = sorted(nodes_data, key=lambda n: (n["degree"], n["max_score"]))[:12]
+
+    strong_edge_pairs = sum(len(v) for v in adj_strong.values()) // 2
+    payload = {
+        "stats": {
+            "total_tracks": len(tracks),
+            "strong_edges": strong_edge_pairs,
+            "clusters": len(clusters_info),
+            "history_transitions": sum(hist_counts.values()),
+        },
+        "all_tags": all_tags,
+        "clusters": clusters_info,
+        "nodes": nodes_data,
+        "match_edges": match_edges,
+        "history_edges": history_edges,
+        "top_bridges": top_bridges,
+        "top_hubs": top_hubs,
+        "isolated": isolated,
+    }
+
+    html = _build_html(payload)
+    if stdout_mode:
+        sys.stdout.write(html)
+    else:
+        with open(out_path, "w", encoding="utf-8") as f:
+            f.write(html)
+
+    # Résumé lisible sur stderr
+    print(f"[Graph] {len(tracks)} titres | {strong_edge_pairs} liens forts (>=0.72) | {len(clusters_info)} clusters | {sum(hist_counts.values())} transitions réelles", file=sys.stderr)
+    print("[Graph] Top 5 Ponts (betweenness):", [(n["titre"], n["tags"], n["betweenness"]) for n in top_bridges[:5]], file=sys.stderr)
+    print("[Graph] Top 5 Hubs (degré >=0.72):", [(n["titre"], n["tags"], n["degree"]) for n in top_hubs[:5]], file=sys.stderr)
+    print("[Graph] Top 5 Isolés:", [(n["titre"], n["tags"], n["degree"], n["max_score"]) for n in isolated[:5]], file=sys.stderr)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--stdout", action="store_true")
+    parser.add_argument("--out", default="catalog_graph.html")
+    args = parser.parse_args()
+    asyncio.run(generate_graph(args.stdout, args.out))

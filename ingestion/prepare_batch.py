@@ -530,7 +530,12 @@ def review_cmd(staging_dir: str, dest_dir: str, duplicates_dir: str, no_preview:
                 bold=True,
             )
 
-        preview_proc = None if no_preview else play_preview(norm_file, float(item.get("duration") or 0.0))
+        preview_proc = None if no_preview else play_preview(
+            norm_file,
+            float(item.get("duration") or 0.0),
+            preview_duration=20.0,
+            start_ratio=0.33,
+        )
         try:
             action = click.prompt("  Action [Entrée=valider / s=passer / r=rejeter]", default="", show_default=False).strip().lower()
             if action in ("s", "skip"):

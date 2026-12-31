@@ -17,7 +17,7 @@ from typing import Optional
 def play_preview(
     file_path: str,
     duration: float,
-    preview_duration: float = 5.0,
+    preview_duration: float = 20.0,
     start_ratio: float = 0.33,
 ) -> Optional[subprocess.Popen]:
     """
@@ -26,7 +26,7 @@ def play_preview(
     Args:
         file_path:        Chemin du fichier audio à lire.
         duration:         Durée totale du fichier en secondes.
-        preview_duration: Durée de l'extrait à lire (défaut : 5s).
+        preview_duration: Durée de l'extrait à lire (défaut : 20s).
         start_ratio:      Position relative de départ dans [0.0, 1.0].
                           0.33 → refrain (musiques), 0.0 → début (FX/jingles courts).
     """

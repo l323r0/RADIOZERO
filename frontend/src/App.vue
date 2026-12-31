@@ -173,7 +173,7 @@
                   />
                 </div>
 
-                <p class="slot-section-label">TAGS FOCUS (FACULTATIF, >= 15 TITRES/H)</p>
+                <p class="slot-section-label">TAGS FOCUS (FACULTATIF, >= 15 TITRES, 20/H)</p>
                 <div class="tag-cloud">
                   <button
                     v-for="tag in canonicalTags"

@@ -29,6 +29,12 @@ ACCOSTAGE: Tuple[Tuple[float, float], ...] = (
     (0.35, 0.65),  # B2 -> B3
 )
 
+ACCOSTAGE_CRENEAU: Tuple[Tuple[float, float], ...] = (
+    (0.50, 0.50),  # A -> B1
+    (0.45, 0.55),  # B1 -> B2
+    (0.35, 0.65),  # B2 -> B3
+)
+
 COOLDOWN_TITRE = timedelta(hours=4)
 MAX_ARTISTE_HIST = (2, 15)  # Max 2 occurrences sur 15 derniers titres
 
@@ -254,9 +260,10 @@ def algo_prochain_son(
             break
 
         # Initialisation du Beam jusqu'à l'horizon du niveau de repli.
+        accostage = ACCOSTAGE_CRENEAU if (slot_tags and alpha >= 0.5) else ACCOSTAGE
         beam: List[Tuple[float, List[object]]] = [(0.0, [])]
         for depth in range(horizon):
-            w_match, w_intent = ACCOSTAGE[depth]
+            w_match, w_intent = accostage[depth]
             next_beam: List[Tuple[float, List[object]]] = []
             for acc_score, path in beam:
                 prev_track = path[-1] if path else current_track
@@ -307,8 +314,9 @@ def algo_prochain_son(
             beam = next_beam[:BEAM_WIDTH]
 
         # Ajout des ajustements de branche (écart culturel, nouveauté, fatigue des tags)
+        exempt_tags = _tag_keys(target_tags) | _tag_keys(slot_tags)
         scored = [
-            (s * _branch_score_multiplier(path, target_tags), path)
+            (s * _branch_score_multiplier(path, exempt_tags), path)
             for s, path in beam
             if path
         ]

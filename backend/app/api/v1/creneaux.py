@@ -29,7 +29,8 @@ CHECKIN_FENETRE_SEC = 3600
 MAX_DUREE_SEC = 7200  # 2h max
 MAX_HORIZON_DAYS = 7
 MAX_CREATIONS_PER_DAY = 3
-MIN_TRACKS_PER_HOUR = 15
+MIN_TRACKS_PER_HOUR = 20
+MIN_TRACKS_ABSOLUTE = 15
 
 
 class CreneauCreate(BaseModel):
@@ -165,7 +166,7 @@ async def create_creneau(
             tr_tags = {t.strip().lower() for t in str(tr.tags or "").split(",") if t.strip()}
             if tr_tags & tags_norm:
                 compatible += 1
-        required = max(1, int((duree_sec / 3600.0) * MIN_TRACKS_PER_HOUR))
+        required = max(MIN_TRACKS_ABSOLUTE, int((duree_sec / 3600.0) * MIN_TRACKS_PER_HOUR))
         if compatible < required:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,

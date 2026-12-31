@@ -869,7 +869,7 @@ def test_votes_and_creneau_feed_selection_intent():
             FakeRedis(),
             now=now,
         )
-        assert alpha == 0.7
+        assert alpha == 0.8
         assert target_energy is None
         assert target_tags == {"house", "disco", "rock"}
         assert slot_tags == {"jazz", "house"}
@@ -1723,6 +1723,42 @@ def test_live_metadata_and_vote_ws_broadcast():
     print("SUCCESS: /now-playing et /ws exposent votes_consideres, projection_tags et creneau_actif.")
 
 
+def test_creneau_accostage_prioritizes_slot_track_on_b1():
+    from types import SimpleNamespace
+    from app.services.arc_engine import ALPHA_CRENEAU, algo_prochain_son
+
+    class FakeMatrix:
+        def __init__(self, scores):
+            self._scores = scores
+
+        def get(self, a_id, b_id):
+            return self._scores.get((a_id, b_id), 0.5)
+
+    track_a = SimpleNamespace(id=1, titre="A", artiste="ArtA", tags="dnb", style="electro", nationalite="fr", play_count=10, last_played_date=None)
+    off_theme = SimpleNamespace(id=2, titre="OffTheme", artiste="ArtB", tags="rap", style="rap", nationalite="us", play_count=10, last_played_date=None)
+    on_theme = SimpleNamespace(id=3, titre="OnTheme", artiste="ArtC", tags="techno", style="electro", nationalite="de", play_count=10, last_played_date=None)
+    backup_1 = SimpleNamespace(id=4, titre="OnTheme2", artiste="ArtD", tags="techno", style="electro", nationalite="uk", play_count=10, last_played_date=None)
+    backup_2 = SimpleNamespace(id=5, titre="OnTheme3", artiste="ArtE", tags="techno", style="electro", nationalite="jp", play_count=10, last_played_date=None)
+
+    mm = FakeMatrix({
+        (1, 2): 0.83,
+        (1, 3): 0.48,
+        (1, 4): 0.48,
+        (1, 5): 0.48,
+        (2, 3): 0.50,
+        (3, 4): 0.80,
+        (4, 5): 0.80,
+    })
+    res = algo_prochain_son(
+        current_track=track_a,
+        candidates=[track_a, off_theme, on_theme, backup_1, backup_2],
+        alpha=ALPHA_CRENEAU,
+        slot_tags={"techno"},
+        matrix=mm,
+    )
+    assert res.trajectoire and res.trajectoire[0].id in {3, 4, 5}, f"Attendu titre techno en B1, obtenu {res.trajectoire[0].titre}"
+
+
 if __name__ == "__main__":
     test_scoring()
     test_empty_slot_tags_do_not_dilute_audience_intent()
@@ -1741,3 +1777,4 @@ if __name__ == "__main__":
     test_youtube_suggestions_and_admin_queue()
     test_public_conditional_skip()
     test_live_metadata_and_vote_ws_broadcast()
+    test_creneau_accostage_prioritizes_slot_track_on_b1()

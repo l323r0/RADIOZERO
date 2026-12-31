@@ -88,7 +88,7 @@ _« La radio influencée par celles et ceux qui l'écoutent. »_
 
 ### Créneau Dédié
 
-- **Quotas & Contrôle stock** : plage `12h00–00h00` (`Europe/Paris`), horizon max `7 jours`, durée max `2h`, rate-limit `3 créations / 24h` par IP et `1` créneau actif par session. Vérification temps réel du stock compatible en base à la saisie (`>= 15 titres/h`, blocage si titres insuffisants sans répétition).
+- **Quotas & Contrôle stock** : plage `12h00–00h00` (`Europe/Paris`), horizon max `7 jours`, durée max `2h`, rate-limit `3 créations / 24h` par IP et `1` créneau actif par session. Vérification temps réel du stock compatible en base à la saisie (`>= 15 titres` minimum, `20 titres/h`, blocage si titres insuffisants sans répétition).
 - **Équilibre** : biais `80% créneau / 20% votes public` (`alpha = 0.8`).
 - **Check-in & Couture temporelle** : fenêtre de check-in ouverte de **`T-60 min` à `T-fin`** via `/res/<token>`. Dès validation du check-in, `alpha` s'active progressivement et proportionnellement au temps restant (cf. `ALGORITHMES_v2.md`).
 - **Options & UI** : bandeau `AGENDA` rotatif collé au bas de l'écran (`MON CRENEAU` si réservation locale), bandeau UI `Créneau dédié · [Raison] · Focus : [Tags]`. Mémo vocal d'intro reporté.

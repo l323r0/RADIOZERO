@@ -86,6 +86,7 @@ KEY_STRENGTH_MIN    = 0.65
 SEUIL_HARD_CUT      = 0.35      # Match < 0.35 -> flag HARD_CUT_FX + pénalité
 
 ACCOSTAGE           = [(0.65, 0.35), (0.50, 0.50), (0.35, 0.65)]  # A->B1, B1->B2, B2->B3
+ACCOSTAGE_CRENEAU   = [(0.50, 0.50), (0.45, 0.55), (0.35, 0.65)]  # Créneau actif (slot_tags + alpha >= 0.5)
 COOLDOWN_TITRE      = 4h
 MAX_ARTISTE_HIST    = (2, 15)   # Max 2 occurrences sur 15 derniers titres
 

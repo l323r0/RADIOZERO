@@ -22,15 +22,6 @@
       </button>
     </div>
 
-    <div v-if="selectedTags.length" class="vote-meta-bar">
-      <span v-if="voteRemainingSec > 0" class="vote-ttl">
-        ACTIF : {{ formatVoteTtl(voteRemainingSec) }}
-      </span>
-      <button type="button" class="cloud-tag" @click="$emit('clear-vote')">
-        EFFACER MON VOTE
-      </button>
-    </div>
-
     <p v-if="voteFeedback" class="feedback">{{ voteFeedback }}</p>
   </section>
 </template>
@@ -49,21 +40,11 @@ defineProps({
     type: Boolean,
     default: false,
   },
-  voteRemainingSec: {
-    type: Number,
-    default: 0,
-  },
   voteFeedback: {
     type: String,
     default: "",
   },
 });
 
-defineEmits(["toggle-tag", "toggle-show-all", "clear-vote"]);
-
-function formatVoteTtl(sec) {
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `${m}:${String(s).padStart(2, "0")}`;
-}
+defineEmits(["toggle-tag", "toggle-show-all"]);
 </script>

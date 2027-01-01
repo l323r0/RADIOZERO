@@ -54,12 +54,13 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Configuration CORS pour autoriser le Frontend Web
+# Configuration CORS restreinte aux origines autorisées
+_cors_origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins,
     allow_credentials=True,
-    allow_methods=["*"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 

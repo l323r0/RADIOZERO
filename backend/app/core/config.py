@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     LIQUIDSOAP_API_TOKEN: str = ""
     ADMIN_TOKEN: str = ""
     BETA_ACCESS_PASSWORD: Optional[str] = None
+    CORS_ORIGINS: str = "https://radio-zero-beta.tail93200f.ts.net,http://localhost:3000,http://127.0.0.1:3000"
 
     # Icecast
     ICECAST_HOST: str = "icecast"

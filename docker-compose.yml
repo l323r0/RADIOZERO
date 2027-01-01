@@ -138,7 +138,7 @@ services:
       - ${MEDIA_HOST_PATH:-./media}:/media:ro
       - ./backend/app:/app/app:ro
     ports:
-      - "${BACKEND_PORT:-8080}:8080"
+      - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
     networks:
       - radio-network
     healthcheck:

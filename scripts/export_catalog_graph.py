@@ -148,10 +148,40 @@ def _build_html(payload: dict) -> str:
       font-size: 12px;
     }}
     .toolbar label {{ display: flex; align-items: center; gap: 6px; }}
-    .toolbar select, .toolbar input[type="text"], .toolbar button {{
+    .toolbar select, .toolbar input[type="text"], .toolbar button, .toolbar .back-link {{
       background: #0b0b0b; color: #f4e4c1;
       border: 1px solid rgba(244, 228, 193, 0.45);
       padding: 4px 8px; font-family: inherit; font-size: 12px;
+      text-decoration: none;
+    }}
+    .toolbar .back-link {{
+      border-color: #f4e4c1;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+    }}
+    .toolbar .back-link:hover {{
+      background: #f4e4c1;
+      color: #000000;
+    }}
+    @media (max-width: 768px) {{
+      html, body {{
+        overflow-y: auto;
+        height: auto;
+      }}
+      .layout {{
+        grid-template-columns: 1fr;
+        height: auto;
+      }}
+      #graph-wrap {{
+        height: 62vh;
+        min-height: 360px;
+        border-right: none;
+        border-bottom: 1px solid rgba(244, 228, 193, 0.25);
+      }}
+      .sidebar {{
+        height: auto;
+        overflow-y: visible;
+      }}
     }}
     .toolbar button {{ cursor: pointer; }}
     .toolbar button.active {{ background: #e02418; border-color: #e02418; color: #fff; }}
@@ -208,6 +238,7 @@ def _build_html(payload: dict) -> str:
 <div class="layout">
   <div id="graph-wrap">
     <div class="toolbar">
+      <a href="/" class="back-link">&larr; ANTENNE</a>
       <button id="btn-mode-match" class="active">Potentiel (MatchMatrix)</button>
       <button id="btn-mode-history">Historique réel</button>
       <button id="btn-mode-macro">Vue Groupes (Macro)</button>

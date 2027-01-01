@@ -108,7 +108,6 @@
         </div>
 
         <div class="action-grid">
-          <button class="skip-btn" :disabled="busy" @click="triggerSkip">SKIP IMMÉDIAT</button>
           <button :disabled="busy" @click="triggerCatalogSync">SYNC MATRIX</button>
           <button :disabled="busy" @click="loadStatus">ACTUALISER</button>
         </div>
@@ -374,21 +373,6 @@ async function removeSuggestion(id) {
   }
 }
 
-async function triggerSkip() {
-  message.value = ''
-  busy.value = true
-  try {
-    const data = await apiFetch('/master/skip', { method: 'POST' })
-    if (data.status !== 'skip_requested') throw new Error('Réponse de skip inattendue')
-    message.value = 'Skip envoyé'
-    await loadStatus()
-  } catch (err) {
-    message.value = `Erreur skip : ${err.message}`
-  } finally {
-    busy.value = false
-  }
-}
-
 async function triggerCatalogSync() {
   message.value = ''
   busy.value = true
@@ -636,7 +620,7 @@ onBeforeUnmount(() => {
 }
 .action-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 0.5rem;
 }
 .row {

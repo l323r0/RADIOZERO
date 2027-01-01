@@ -148,6 +148,8 @@
         @toggle-tag="toggleTag"
         @toggle-show-all="showAllTags = !showAllTags"
       />
+
+      <InstallPrompt v-if="!activeDrawer" />
     </template>
 
     <audio
@@ -169,6 +171,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import AdminConsole from "./components/AdminConsole.vue";
 import HistoryDrawer from "./components/HistoryDrawer.vue";
 import InfluenceDrawer from "./components/InfluenceDrawer.vue";
+import InstallPrompt from "./components/InstallPrompt.vue";
 import MenuDrawer from "./components/MenuDrawer.vue";
 import ReservationView from "./components/ReservationView.vue";
 import TrackProgress from "./components/TrackProgress.vue";

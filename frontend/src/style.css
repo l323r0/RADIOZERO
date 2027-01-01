@@ -26,6 +26,10 @@
 .bottom-bar {
   border-bottom: none;
   border-top: 2px solid #f4e4c1;
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  background: #000000;
 }
 .agenda-bar {
   display: flex;
@@ -432,27 +436,36 @@
   padding-top: 0.75rem;
 }
 @media (max-width: 640px) {
-  .top-bar {
-    flex-wrap: wrap;
-  }
   .brand {
-    width: 100%;
-    border-bottom: 1px solid #f4e4c1;
-  }
-  .top-actions {
-    width: 100%;
+    padding: 0.7rem 0.85rem;
+    font-size: 0.95rem;
+    letter-spacing: 0.12em;
   }
   .top-actions .pill {
-    flex: 1;
-    text-align: center;
+    padding: 0.7rem 0.85rem;
+    font-size: 0.84rem;
   }
-  .top-actions .pill:first-child {
-    border-left: none;
+  .center-stage {
+    padding: 1rem 0.9rem;
+  }
+  .creneau-banner {
+    margin-bottom: 0.75rem;
+  }
+  .track-artist {
+    margin-top: 0.45rem;
+    margin-bottom: 0.45rem;
+  }
+  .track-progress {
+    margin-bottom: 0.75rem;
+  }
+  .drawer-btn {
+    padding: 0.8rem 0.9rem;
   }
   .play-btn,
   .skip-public-btn {
     width: 100%;
     text-align: center;
+    padding: 0.85rem 1.25rem;
   }
 }
 

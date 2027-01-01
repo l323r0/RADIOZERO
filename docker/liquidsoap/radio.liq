@@ -189,7 +189,7 @@ nominal_radio =
       [("radio_zero_kind", kind)]
     end
     marked_transition_fx = metadata.map(mark_fx, transition_fx_source)
-    marked_music = metadata.map(mark_music, automation_source)
+    marked_music = metadata.map(mark_music, cue_cut(automation_source))
     sources = fallback(
       track_sensitive=true,
       [marked_transition_fx, marked_music]
@@ -198,7 +198,7 @@ nominal_radio =
   else
     fallback(
       track_sensitive=true,
-      [transition_fx_source, automation_source]
+      [transition_fx_source, cue_cut(automation_source)]
     )
   end
 

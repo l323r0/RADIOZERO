@@ -95,7 +95,7 @@ def compute_effective_cues(track) -> tuple[Optional[float], Optional[float]]:
     cue_out: Optional[float] = None
     if is_electronic and dur_val >= 150.0:
         win_start = dur_val * 0.80
-        win_end = min(dur_val - 2.0, dur_val * 0.96)
+        win_end = min(dur_val - 2.0, dur_val * 0.90)
         if outro_cue is not None and win_start <= float(outro_cue) <= win_end:
             raw_out = float(outro_cue)
         else:

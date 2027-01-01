@@ -161,9 +161,12 @@ def radio_bar_fade_duration(bpm, max_win) =
     min(5.5, max_win)
   else
     beat = 60. / bpm
+    d16 = 16. * beat
     d12 = 12. * beat
     d8 = 8. * beat
-    if d12 >= 4.0 and d12 <= max_win then
+    if d16 >= 4.0 and d16 <= max_win then
+      d16
+    elsif d12 >= 4.0 and d12 <= max_win then
       d12
     elsif d8 >= 4.0 and d8 <= max_win then
       d8

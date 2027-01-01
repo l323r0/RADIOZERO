@@ -1518,6 +1518,10 @@ def test_live_metadata_and_vote_ws_broadcast():
 
         payload = await radio.get_now_playing_data(FakeSession([(track, now)], creneau=creneau), redis)
         assert payload["current"]["musical_key"] == "Am"
+        assert payload["current"]["played_at"].endswith("+00:00")
+        assert payload["server_time"].endswith("+00:00")
+        assert radio._effective_duration(SimpleNamespace(duration=210.0, intro_cue_sec=10.0, outro_cue_sec=190.0)) == 180.0
+        assert radio._effective_duration(SimpleNamespace(duration=210.0, intro_cue_sec=None, outro_cue_sec=None)) == 210.0
         assert payload["votes_consideres"] == 2
         assert payload["arc_tags"] == ["jazz", "funk"]
         assert payload["audience_tags"] == ["house", "jazz", "techno"]

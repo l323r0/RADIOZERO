@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import re
 import secrets
 from typing import List, Optional
@@ -33,6 +33,7 @@ class NowPlayingTrack(BaseModel):
     tags: Optional[str] = None
     propose_par: Optional[str] = None
     played_at: Optional[str] = None
+    duration: Optional[float] = None
     can_public_skip: bool = False
 
 
@@ -63,6 +64,7 @@ class NowPlayingResponse(BaseModel):
     energy_up_count: int = 0
     energy_down_count: int = 0
     creneau_actif: Optional[CreneauActifInfo] = None
+    server_time: Optional[str] = None
 
 
 _PUBLIC_SKIP_CONTEXT_TAGS = {"rap", "freestyle"}
@@ -162,6 +164,25 @@ async def _load_live_metadata(
     }
 
 
+def _iso_utc(dt: Optional[datetime]) -> Optional[str]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc).isoformat()
+    return dt.astimezone(timezone.utc).isoformat()
+
+
+def _effective_duration(track: Track) -> Optional[float]:
+    dur = getattr(track, "duration", None)
+    if dur is None or dur <= 0:
+        return None
+    intro = float(getattr(track, "intro_cue_sec", None) or 0.0)
+    outro = getattr(track, "outro_cue_sec", None)
+    if outro is not None and outro > intro:
+        return round(min(float(dur), float(outro) - intro), 2)
+    return round(float(dur), 2)
+
+
 async def get_now_playing_data(
     session: AsyncSession,
     redis: Optional[aioredis.Redis] = None,
@@ -198,11 +219,14 @@ async def get_now_playing_data(
             musical_key=_display_musical_key(track),
             tags=track.tags,
             propose_par=track.propose_par,
-            played_at=played_at.isoformat() if played_at else None,
+            played_at=_iso_utc(played_at),
+            duration=_effective_duration(track),
             can_public_skip=_is_public_skip_eligible(track.tags),
         ).model_dump()
         for track, played_at in rows
     ]
+
+    now_iso = datetime.now(timezone.utc).isoformat()
 
     if current_id is not None:
         current_item = next((it for it in items if it["id"] == current_id), None)
@@ -219,13 +243,14 @@ async def get_now_playing_data(
                     musical_key=_display_musical_key(track),
                     tags=track.tags,
                     propose_par=track.propose_par,
+                    duration=_effective_duration(track),
                     can_public_skip=_is_public_skip_eligible(track.tags),
                 ).model_dump()
         if current_item is not None:
             history = [it for it in items if it["id"] != current_id][:3]
             live_meta = await _load_live_metadata(session, redis, current_id)
             related_tags = match_matrix.get_related_tags(current_item.get("tags"), limit=8)
-            return {"current": current_item, "history": history, "related_tags": related_tags, **live_meta}
+            return {"current": current_item, "history": history, "related_tags": related_tags, "server_time": now_iso, **live_meta}
 
     fallback_id = items[0]["id"] if items else None
     live_meta = await _load_live_metadata(session, redis, fallback_id)
@@ -234,6 +259,7 @@ async def get_now_playing_data(
         "current": items[0] if items else None,
         "history": items[1:4] if len(items) > 1 else [],
         "related_tags": match_matrix.get_related_tags(fallback_tags, limit=8),
+        "server_time": now_iso,
         **live_meta,
     }
 

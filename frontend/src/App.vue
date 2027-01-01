@@ -57,6 +57,12 @@
         </h1>
         <p class="track-artist">{{ currentTrack?.artiste || "RADIO-ZERO" }}</p>
 
+        <TrackProgress
+          :track="currentTrack"
+          :server-time="serverTime"
+          :is-eco="isEco"
+        />
+
         <p v-if="visibleTags.length" class="tags-line">
           {{ visibleTags.join(" · ") }}
         </p>
@@ -165,6 +171,7 @@ import HistoryDrawer from "./components/HistoryDrawer.vue";
 import InfluenceDrawer from "./components/InfluenceDrawer.vue";
 import MenuDrawer from "./components/MenuDrawer.vue";
 import ReservationView from "./components/ReservationView.vue";
+import TrackProgress from "./components/TrackProgress.vue";
 import { useAudioPlayer } from "./composables/useAudioPlayer.js";
 
 const apiBase = import.meta.env.VITE_API_URL || "/api/v1";
@@ -185,6 +192,7 @@ const isEco = ref(false);
 const activeDrawer = ref(null);
 
 const currentTrack = ref(null);
+const serverTime = ref("");
 const history = ref([]);
 const creneauLabel = ref("");
 
@@ -535,6 +543,9 @@ function connectWs() {
 }
 
 function applyPayload(data) {
+  if (typeof data.server_time === "string") {
+    serverTime.value = data.server_time;
+  }
   const next = data.current || data.track || null;
   if (next && next.id !== currentTrack.value?.id) {
     voteFeedback.value = "";

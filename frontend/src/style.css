@@ -165,9 +165,8 @@
   font-size: clamp(1.25rem, 2.8vw, 1.95rem);
   font-weight: 600;
   color: #f4e4c1;
-  margin: 0.75rem 0 1.5rem;
-  padding-bottom: 1rem;
-  border-bottom: 2px solid #f4e4c1;
+  margin: 0.75rem 0 0.75rem;
+  padding-bottom: 0.25rem;
   overflow-wrap: anywhere;
 }
 .tags-line {
@@ -456,3 +455,214 @@
     text-align: center;
   }
 }
+
+/* --- Swiss Style Track Progress --- */
+.track-progress {
+  margin-top: 0.15rem;
+  margin-bottom: 1.2rem;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.tp-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  color: rgba(244, 228, 193, 0.78);
+}
+
+.tp-pct {
+  color: #e02418;
+}
+
+/* 0: Règle de grille */
+.tp-hairline {
+  padding: 6px 0;
+}
+.tp-hairline-track {
+  position: relative;
+  height: 2px;
+  background: rgba(244, 228, 193, 0.28);
+}
+.tp-tick {
+  position: absolute;
+  top: -3px;
+  width: 1px;
+  height: 8px;
+  background: rgba(244, 228, 193, 0.45);
+  transform: translateX(-50%);
+}
+.tp-hairline-fill {
+  position: absolute;
+  inset: 0;
+  background: #f4e4c1;
+  transform-origin: left center;
+  transform: scaleX(var(--p, 0));
+}
+.tp-hairline-cursor {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--p, 0) * 100%);
+  width: 7px;
+  height: 7px;
+  background: #e02418;
+  transform: translate(-50%, -50%);
+}
+
+/* 1: Blocs modulaires */
+.tp-blocks {
+  display: grid;
+  grid-template-columns: repeat(24, 1fr);
+  gap: 3px;
+  height: 8px;
+}
+.tp-block {
+  position: relative;
+  border: 1px solid rgba(244, 228, 193, 0.45);
+  background: transparent;
+  overflow: hidden;
+}
+.tp-block::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: #f4e4c1;
+  transform-origin: left center;
+  transform: scaleX(var(--bf, 0));
+}
+
+/* 2 & 3: Cadran sectoriel & Anneaux concentriques */
+.tp-dial-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.tp-pie {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1.5px solid #f4e4c1;
+  background: conic-gradient(#e02418 calc(var(--p, 0) * 100%), transparent 0);
+}
+.tp-rule {
+  position: relative;
+  flex: 1;
+  height: 1px;
+  background: rgba(244, 228, 193, 0.28);
+}
+.tp-rule-fill {
+  position: absolute;
+  inset: 0;
+  background: #f4e4c1;
+  transform-origin: left center;
+  transform: scaleX(var(--p, 0));
+}
+.tp-rings {
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  transform: rotate(-90deg);
+}
+.tp-ring-bg {
+  fill: none;
+  stroke: rgba(244, 228, 193, 0.25);
+  stroke-width: 1.5;
+}
+.tp-ring-fg {
+  fill: none;
+  stroke: #f4e4c1;
+  stroke-width: 1.75;
+}
+.tp-ring-core {
+  fill: #e02418;
+}
+
+/* 4: Barre oblique 45° */
+.tp-oblique {
+  position: relative;
+  height: 10px;
+  border: 1px solid #f4e4c1;
+  overflow: hidden;
+}
+.tp-oblique-fill {
+  height: 100%;
+  width: calc(var(--p, 0) * 100% + 10px);
+  background: #e02418;
+  clip-path: polygon(0 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+}
+
+/* 5: Escalier typographique */
+.tp-stairs {
+  display: grid;
+  grid-template-columns: repeat(24, 1fr);
+  align-items: end;
+  gap: 4px;
+  height: 16px;
+}
+.tp-stair {
+  background: rgba(244, 228, 193, 0.24);
+  transition: background-color 0.15s linear;
+}
+.tp-stair.active {
+  background: #f4e4c1;
+}
+.track-progress.is-eco .tp-stair {
+  transition: none;
+}
+
+/* 6: Trame de points (Dot Matrix) */
+.tp-dots {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 10px;
+}
+.tp-dot {
+  width: 4px;
+  height: 4px;
+  background: rgba(244, 228, 193, 0.24);
+}
+.tp-dot.done {
+  background: #f4e4c1;
+}
+.tp-dot.head {
+  background: #e02418;
+  transform: scale(1.45);
+}
+
+/* 7: Curseur typographique inversé */
+.tp-inverted {
+  position: relative;
+  height: 10px;
+  display: flex;
+  align-items: center;
+}
+.tp-inverted-line {
+  width: 100%;
+  height: 2px;
+  background: #f4e4c1;
+}
+.tp-inverted-slider {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--p, 0) * (100% - 24px));
+  width: 24px;
+  height: 6px;
+  background: #e02418;
+  transform: translateY(-50%);
+}
+
+@media (max-width: 640px) {
+  .track-progress {
+    width: 100%;
+    margin-top: 0.9rem;
+  }
+}
+

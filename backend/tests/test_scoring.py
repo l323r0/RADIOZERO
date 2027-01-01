@@ -1520,7 +1520,7 @@ def test_live_metadata_and_vote_ws_broadcast():
         assert payload["current"]["musical_key"] == "Am"
         assert payload["current"]["played_at"].endswith("+00:00")
         assert payload["server_time"].endswith("+00:00")
-        assert radio._effective_duration(SimpleNamespace(duration=210.0, intro_cue_sec=10.0, outro_cue_sec=190.0)) == 180.0
+        assert radio._effective_duration(SimpleNamespace(duration=210.0, intro_cue_sec=10.0, outro_cue_sec=190.0)) == 182.5
         assert radio._effective_duration(SimpleNamespace(duration=210.0, intro_cue_sec=None, outro_cue_sec=None)) == 210.0
         assert payload["votes_consideres"] == 2
         assert payload["arc_tags"] == ["jazz", "funk"]
@@ -1700,12 +1700,42 @@ def test_live_metadata_and_vote_ws_broadcast():
             assert uri == (
                 'annotate:radio_bpm="124.5",radio_camelot="8A",'
                 'radio_intro_calme="true",radio_tags="house, funk",'
-                'liq_cross_duration="6.0",'
+                'liq_cross_duration="8.0",'
                 'radio_centroid_in="1450.2",radio_centroid_out="3210.8",'
                 'radio_onset_in="2.1",radio_onset_out="3.8",'
-                'liq_cue_in="4.1",liq_cue_out="182.2":'
+                'liq_cue_in="4.1",liq_cue_out="180.0":'
                 '/media/music/annotated.mp3'
             )
+
+            # Electronic track without outro_cue_sec anticipates exit in last 20% (~85%)
+            electro_no_outro = SimpleNamespace(
+                id=79,
+                titre="TechnoSet",
+                path="/media/music/techno.mp3",
+                tags="techno",
+                duration=240.0,
+                intro_cue_sec=18.0,
+                outro_cue_sec=None,
+                ticks=[0.0] * 16 + [18.2] + [0.0] * 3 + [203.6],
+            )
+            e_in, e_out = liquidsoap.compute_effective_cues(electro_no_outro)
+            assert e_in == 18.2
+            assert e_out == 203.6
+            assert radio._effective_duration(electro_no_outro) == 185.4
+
+            # Non-electronic track without outro_cue_sec is never cut early
+            jazz_track = SimpleNamespace(
+                id=80,
+                titre="JazzStandard",
+                path="/media/music/jazz.mp3",
+                tags="jazz",
+                duration=240.0,
+                intro_cue_sec=None,
+                outro_cue_sec=None,
+                ticks=None,
+            )
+            assert liquidsoap.compute_effective_cues(jazz_track) == (None, None)
+            assert radio._effective_duration(jazz_track) == 240.0
 
             short_tail_track = SimpleNamespace(
                 id=78,

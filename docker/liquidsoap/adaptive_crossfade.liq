@@ -228,9 +228,10 @@ def radio_adaptive_transition(~transition_mode, a, b) =
     is_club = radio_has_any_tag(a.metadata["radio_tags"], club_tags) and radio_has_any_tag(b.metadata["radio_tags"], club_tags)
     is_electronic = radio_has_any_tag(a.metadata["radio_tags"], electronic_tags) and radio_has_any_tag(b.metadata["radio_tags"], electronic_tags)
 
+    raw_cross = string.to_float(default=0., a.metadata["liq_cross_duration"])
     cross_win =
-      if string.to_float(default=0., a.metadata["liq_cross_duration"]) >= 5.5 then
-        6.0
+      if raw_cross >= 5.5 then
+        if raw_cross > 8.0 then 8.0 else raw_cross end
       else
         2.5
       end

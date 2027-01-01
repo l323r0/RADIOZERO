@@ -173,13 +173,16 @@ def _iso_utc(dt: Optional[datetime]) -> Optional[str]:
 
 
 def _effective_duration(track: Track) -> Optional[float]:
+    from app.api.v1.liquidsoap import compute_effective_cues
+
     dur = getattr(track, "duration", None)
     if dur is None or dur <= 0:
         return None
-    intro = float(getattr(track, "intro_cue_sec", None) or 0.0)
-    outro = getattr(track, "outro_cue_sec", None)
-    if outro is not None and outro > intro:
-        return round(min(float(dur), float(outro) - intro), 2)
+    cue_in, cue_out = compute_effective_cues(track)
+    start = float(cue_in or 0.0)
+    end = float(cue_out) if cue_out is not None else float(dur)
+    if end > start:
+        return round(min(float(dur), end - start), 2)
     return round(float(dur), 2)
 
 

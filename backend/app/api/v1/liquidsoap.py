@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from datetime import datetime, timezone
+from typing import Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
@@ -59,6 +60,59 @@ def _snap_to_downbeat(target: float, ticks, max_offset: float = 0.5) -> float:
     return min(in_window, key=lambda t: (abs(t - target), t))
 
 
+def compute_effective_cues(track) -> tuple[Optional[float], Optional[float]]:
+    """
+    Calcule (cue_in, cue_out) en secondes.
+    Pour les morceaux électroniques >= 150 s :
+    - entrée dans les 10 premiers % (plafonnée à 22 s) calée sur un downbeat ;
+    - sortie anticipée dans les 20 derniers % (cible ~85 % ou outro_cue_sec si dans [80%..96%])
+      calée sur un downbeat pour un enchaînement DJ dynamique.
+    Les autres styles conservent le comportement prudent existant.
+    """
+    duration = getattr(track, "duration", None)
+    if duration is None or float(duration) <= 0.0:
+        return (None, None)
+
+    dur_val = float(duration)
+    ticks = getattr(track, "ticks", None)
+    intro_cue = getattr(track, "intro_cue_sec", None)
+    outro_cue = getattr(track, "outro_cue_sec", None)
+    tags = getattr(track, "tags", None) or ""
+    tag_set = {t.strip().lower() for t in str(tags).split(",") if t.strip()}
+    is_electronic = bool(tag_set & _ELECTRONIC_TAGS)
+
+    cue_in: Optional[float] = None
+    max_in = min(22.0, dur_val * 0.10) if (is_electronic and dur_val >= 150.0) else 15.0
+    if intro_cue is not None and 0.5 < float(intro_cue) <= max_in:
+        snapped_in = _snap_to_downbeat(float(intro_cue), ticks)
+        if 0.1 < snapped_in <= max_in and dur_val > snapped_in + 15.0:
+            cue_in = round(snapped_in, 2)
+    elif ticks:
+        snapped_in = _snap_to_downbeat(0.0, ticks)
+        if 0.1 < snapped_in <= 0.5 and dur_val > snapped_in + 15.0:
+            cue_in = round(snapped_in, 2)
+
+    cue_out: Optional[float] = None
+    if is_electronic and dur_val >= 150.0:
+        win_start = dur_val * 0.80
+        win_end = min(dur_val - 2.0, dur_val * 0.96)
+        if outro_cue is not None and win_start <= float(outro_cue) <= win_end:
+            raw_out = float(outro_cue)
+        else:
+            raw_out = dur_val * 0.85
+        snapped_out = _snap_to_downbeat(raw_out, ticks, max_offset=1.5)
+        snapped_out = max(win_start, min(dur_val - 2.0, snapped_out))
+        if snapped_out > (cue_in or 0.0) + 30.0:
+            cue_out = round(snapped_out, 2)
+    elif outro_cue is not None:
+        outro_val = float(outro_cue)
+        if outro_val > 10.0 and outro_val < dur_val - 3.0:
+            raw_out = min(dur_val, outro_val + 2.5)
+            cue_out = round(min(dur_val, _snap_to_downbeat(raw_out, ticks)), 2)
+
+    return (cue_in, cue_out)
+
+
 def _format_liquidsoap_uri(track) -> str:
     annotations = []
     bpm = getattr(track, "bpm", None)
@@ -75,7 +129,7 @@ def _format_liquidsoap_uri(track) -> str:
         annotations.append(f'radio_tags="{_escape_annotate_value(str(tags).strip())}"')
         track_tag_set = {t.strip().lower() for t in str(tags).split(",") if t.strip()}
         if track_tag_set & _ELECTRONIC_TAGS:
-            annotations.append('liq_cross_duration="6.0"')
+            annotations.append('liq_cross_duration="8.0"')
     centroid_in = getattr(track, "centroid_in", None)
     if centroid_in is not None and float(centroid_in) > 0.0:
         annotations.append(f'radio_centroid_in="{round(float(centroid_in), 1)}"')
@@ -88,27 +142,11 @@ def _format_liquidsoap_uri(track) -> str:
     onset_out = getattr(track, "onset_rate_out", None)
     if onset_out is not None and float(onset_out) > 0.0:
         annotations.append(f'radio_onset_out="{round(float(onset_out), 2)}"')
-    ticks = getattr(track, "ticks", None)
-    intro_cue = getattr(track, "intro_cue_sec", None)
-    outro_cue = getattr(track, "outro_cue_sec", None)
-    duration = getattr(track, "duration", None)
-    if duration is not None and float(duration) > 0.0:
-        dur_val = float(duration)
-        if intro_cue is not None and 0.5 < float(intro_cue) <= 15.0:
-            snapped_in = _snap_to_downbeat(float(intro_cue), ticks)
-            if 0.1 < snapped_in <= 15.0 and dur_val > snapped_in + 15.0:
-                annotations.append(f'liq_cue_in="{round(snapped_in, 2)}"')
-        elif ticks:
-            snapped_in = _snap_to_downbeat(0.0, ticks)
-            if 0.1 < snapped_in <= 0.5 and dur_val > snapped_in + 15.0:
-                annotations.append(f'liq_cue_in="{round(snapped_in, 2)}"')
-    if outro_cue is not None and duration is not None:
-        outro_val = float(outro_cue)
-        dur_val = float(duration)
-        if outro_val > 10.0 and dur_val > 0.0 and outro_val < dur_val - 3.0:
-            raw_out = min(dur_val, outro_val + 2.5)
-            cue_out = min(dur_val, _snap_to_downbeat(raw_out, ticks))
-            annotations.append(f'liq_cue_out="{round(cue_out, 2)}"')
+    cue_in, cue_out = compute_effective_cues(track)
+    if cue_in is not None:
+        annotations.append(f'liq_cue_in="{cue_in}"')
+    if cue_out is not None:
+        annotations.append(f'liq_cue_out="{cue_out}"')
     if not annotations:
         return track.path
     return f"annotate:{','.join(annotations)}:{track.path}"

@@ -183,14 +183,19 @@
                 · [{{ t.is_available ? 'ACTIF' : 'DÉSACTIVÉ' }}]
               </div>
             </div>
+            <div class="tag-picker">
+              <button
+                v-for="tg in ALL_TAGS"
+                :key="tg"
+                type="button"
+                class="tag-pill"
+                :class="{ selected: t.selectedTags.includes(tg) }"
+                @click="toggleTrackTag(t, tg)"
+              >
+                {{ tg }}
+              </button>
+            </div>
             <div class="track-edit-row">
-              <input
-                v-model="t.editTags"
-                type="text"
-                class="tag-input"
-                placeholder="tags séparés par des virgules"
-                @keyup.enter="saveTrackTags(t)"
-              />
               <button :disabled="busy" @click="saveTrackTags(t)">Enregistrer</button>
               <button
                 :disabled="busy"
@@ -226,6 +231,30 @@ const message = ref('')
 
 let refreshTimer = null
 const apiBase = import.meta.env.VITE_API_URL || '/api/v1'
+
+const ALL_TAGS = [
+  'afro', 'jazz', 'fusion', 'rock', 'freestyle', 'rap', 'g-funk',
+  'hyperpop', 'reggae', 'funk', 'disco', 'pop', 'dnb', 'breakbeat',
+  'house', 'techno', 'sample', 'typebeat', 'acoustic', 'drumless',
+  'fouronthefloor',
+]
+
+async function apiFetch(path, options = {}) {
+  const res = await fetch(`${apiBase}${path}`, {
+    credentials: 'include',
+    ...options,
+  })
+  if (res.status === 401) {
+    authenticated.value = false
+    status.value = null
+    throw new Error('Session expirée, reconnecte-toi.')
+  }
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || `HTTP ${res.status}`)
+  }
+  return res.json()
+}
 
 const pendingSuggestionsCount = computed(
   () => suggestions.value.filter((s) => s.status === 'pending').length
@@ -297,9 +326,7 @@ function formatSlot(debutIso, finIso) {
 
 async function loadCreneaux() {
   try {
-    const res = await fetch(`${apiBase}/master/creneaux`, { credentials: 'include' })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    creneaux.value = await res.json()
+    creneaux.value = await apiFetch('/master/creneaux')
   } catch (err) {
     message.value = `Erreur créneaux : ${err.message}`
   }
@@ -308,11 +335,7 @@ async function loadCreneaux() {
 async function removeCreneau(id) {
   message.value = ''
   try {
-    const res = await fetch(`${apiBase}/master/creneaux/${id}`, {
-      method: 'DELETE',
-      credentials: 'include',
-    })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    await apiFetch(`/master/creneaux/${id}`, { method: 'DELETE' })
     await loadCreneaux()
   } catch (err) {
     message.value = `Erreur suppression créneau : ${err.message}`
@@ -321,9 +344,7 @@ async function removeCreneau(id) {
 
 async function loadSuggestions() {
   try {
-    const res = await fetch(`${apiBase}/master/suggestions`, { credentials: 'include' })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    suggestions.value = await res.json()
+    suggestions.value = await apiFetch('/master/suggestions')
   } catch (err) {
     message.value = `Erreur propositions : ${err.message}`
   }
@@ -332,13 +353,11 @@ async function loadSuggestions() {
 async function setSuggestionStatus(id, nextStatus) {
   message.value = ''
   try {
-    const res = await fetch(`${apiBase}/master/suggestions/${id}`, {
+    await apiFetch(`/master/suggestions/${id}`, {
       method: 'PATCH',
-      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: nextStatus }),
     })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
     await loadSuggestions()
   } catch (err) {
     message.value = `Erreur mise à jour : ${err.message}`
@@ -348,11 +367,7 @@ async function setSuggestionStatus(id, nextStatus) {
 async function removeSuggestion(id) {
   message.value = ''
   try {
-    const res = await fetch(`${apiBase}/master/suggestions/${id}`, {
-      method: 'DELETE',
-      credentials: 'include',
-    })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    await apiFetch(`/master/suggestions/${id}`, { method: 'DELETE' })
     await loadSuggestions()
   } catch (err) {
     message.value = `Erreur suppression : ${err.message}`
@@ -363,9 +378,7 @@ async function triggerSkip() {
   message.value = ''
   busy.value = true
   try {
-    const res = await fetch(`${apiBase}/master/skip`, { method: 'POST', credentials: 'include' })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const data = await res.json()
+    const data = await apiFetch('/master/skip', { method: 'POST' })
     if (data.status !== 'skip_requested') throw new Error('Réponse de skip inattendue')
     message.value = 'Skip envoyé'
     await loadStatus()
@@ -380,9 +393,7 @@ async function triggerCatalogSync() {
   message.value = ''
   busy.value = true
   try {
-    const res = await fetch(`${apiBase}/master/catalog-sync`, { method: 'POST', credentials: 'include' })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const data = await res.json()
+    const data = await apiFetch('/master/catalog-sync', { method: 'POST' })
     message.value = `Matrice synchronisée (${data.matrix_size} titres)`
     await loadStatus()
   } catch (err) {
@@ -405,10 +416,14 @@ async function searchTracks() {
   busy.value = true
   try {
     const qs = encodeURIComponent(trackQuery.value.trim())
-    const res = await fetch(`${apiBase}/master/tracks?q=${qs}&limit=30`, { credentials: 'include' })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const rows = await res.json()
-    tracks.value = rows.map((r) => ({ ...r, editTags: r.tags }))
+    const rows = await apiFetch(`/master/tracks?q=${qs}&limit=30`)
+    tracks.value = rows.map((r) => ({
+      ...r,
+      selectedTags: String(r.tags || '')
+        .split(',')
+        .map((x) => x.trim().toLowerCase())
+        .filter(Boolean),
+    }))
   } catch (err) {
     message.value = `Erreur recherche : ${err.message}`
   } finally {
@@ -416,23 +431,29 @@ async function searchTracks() {
   }
 }
 
+function toggleTrackTag(track, tag) {
+  const idx = track.selectedTags.indexOf(tag)
+  if (idx >= 0) {
+    track.selectedTags.splice(idx, 1)
+  } else {
+    track.selectedTags.push(tag)
+  }
+}
+
 async function saveTrackTags(track) {
   message.value = ''
   busy.value = true
   try {
-    const res = await fetch(`${apiBase}/master/tracks/${track.id}`, {
+    const updated = await apiFetch(`/master/tracks/${track.id}`, {
       method: 'PATCH',
-      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tags: track.editTags }),
+      body: JSON.stringify({ tags: track.selectedTags.join(',') }),
     })
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}))
-      throw new Error(err.detail || `HTTP ${res.status}`)
-    }
-    const updated = await res.json()
     track.tags = updated.tags
-    track.editTags = updated.tags
+    track.selectedTags = String(updated.tags || '')
+      .split(',')
+      .map((x) => x.trim().toLowerCase())
+      .filter(Boolean)
     message.value = `#${track.id} tags enregistrés (Matrice ${updated.matrix_size})`
     await loadStatus()
   } catch (err) {
@@ -446,14 +467,11 @@ async function toggleTrackAvailability(track) {
   message.value = ''
   busy.value = true
   try {
-    const res = await fetch(`${apiBase}/master/tracks/${track.id}`, {
+    const updated = await apiFetch(`/master/tracks/${track.id}`, {
       method: 'PATCH',
-      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ is_available: !track.is_available }),
     })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const updated = await res.json()
     track.is_available = updated.is_available
     message.value = `#${track.id} ${updated.is_available ? 'réactivé' : 'désactivé'} (Matrice ${updated.matrix_size})`
     await loadStatus()
@@ -648,6 +666,22 @@ input[type="password"], input[type="text"], button {
   display: flex;
   gap: 0.45rem;
   flex-wrap: wrap;
+}
+.tag-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.tag-pill {
+  padding: 0.35rem 0.55rem;
+  font-size: 0.7rem;
+  border: 1px solid rgba(244, 228, 193, 0.45);
+  color: rgba(244, 228, 193, 0.8);
+}
+.tag-pill.selected {
+  background: #f4e4c1;
+  border-color: #f4e4c1;
+  color: #000000;
 }
 .suggestion-item.disabled {
   opacity: 0.55;

@@ -589,14 +589,14 @@ def main(
     if batch_file:
         urls.extend(_load_batch_urls(batch_file))
 
-    approved_ids: List[int] = []
+    approved_ids_by_url: Dict[str, List[int]] = {}
     if include_approved:
         approved_rows = _fetch_approved_suggestions_from_pi(pi_host, pi_dir)
         if approved_rows:
             click.secho(f"ℹ {len(approved_rows)} proposition(s) 'approved' récupérée(s) depuis {pi_host} :", fg="cyan")
             seen_urls = set(urls)
             for sid, surl, stags in approved_rows:
-                approved_ids.append(sid)
+                approved_ids_by_url.setdefault(surl, []).append(sid)
                 tag_note = f" (tags suggérés: {stags})" if stags else ""
                 click.secho(f"  • #{sid} {surl}{tag_note}", fg="cyan")
                 if surl not in seen_urls:
@@ -614,10 +614,13 @@ def main(
 
     total_downloaded = 0
     skipped_db = 0
+    succeeded_approved_ids: List[int] = []
     for idx, target_url in enumerate(urls, start=1):
         vid = _extract_youtube_video_id(target_url)
         if vid and vid in known_ids:
             skipped_db += 1
+            if target_url in approved_ids_by_url:
+                succeeded_approved_ids.extend(approved_ids_by_url[target_url])
             click.secho(f"⏭ [{idx}/{len(urls)}] Déjà en base (id={vid}), ignoré.", fg="yellow")
             continue
         if len(urls) > 1:
@@ -635,6 +638,8 @@ def main(
             failed_log=failed_log,
         )
         total_downloaded += len(files)
+        if files and target_url in approved_ids_by_url:
+            succeeded_approved_ids.extend(approved_ids_by_url[target_url])
 
     if len(urls) > 1:
         click.secho("=" * 70, fg="green", bold=True)
@@ -645,8 +650,8 @@ def main(
         )
         click.secho("=" * 70, fg="green", bold=True)
 
-    if clear_approved and approved_ids:
-        _delete_approved_suggestions_on_pi(approved_ids, pi_host, pi_dir)
+    if clear_approved and succeeded_approved_ids:
+        _delete_approved_suggestions_on_pi(succeeded_approved_ids, pi_host, pi_dir)
 
 
 if __name__ == "__main__":

@@ -35,6 +35,30 @@ ADMIN_COOKIE_NAME = "radio_admin_session"
 ADMIN_LOGIN_MAX_FAILS = 5
 ADMIN_LOGIN_WINDOW_SEC = 900
 
+CANONICAL_TAGS = {
+    "afro",
+    "jazz",
+    "fusion",
+    "rock",
+    "freestyle",
+    "rap",
+    "g-funk",
+    "hyperpop",
+    "reggae",
+    "funk",
+    "disco",
+    "pop",
+    "dnb",
+    "breakbeat",
+    "house",
+    "techno",
+    "sample",
+    "typebeat",
+    "acoustic",
+    "drumless",
+    "fouronthefloor",
+}
+
 
 def _expected_admin_token() -> str:
     return (settings.ADMIN_TOKEN or settings.LIQUIDSOAP_API_TOKEN or "").strip()
@@ -484,6 +508,12 @@ async def update_master_track(
         normalized = _normalize_suggestion_tags(payload.tags)
         if not normalized:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Au moins un tag est requis.")
+        invalid = [tg for tg in normalized.split(",") if tg not in CANONICAL_TAGS]
+        if invalid:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Tag(s) invalide(s) : {', '.join(invalid)}",
+            )
         track.tags = normalized
 
     if payload.is_available is not None:

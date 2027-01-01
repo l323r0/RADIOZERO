@@ -27,7 +27,7 @@ _« La radio influencée par celles et ceux qui l'écoutent. »_
 ### Liste brute des `Tags` (`tags_ref`)
 
 > Liste unique plate (aucune sous-catégorie) :
-> `afro`, `jazz`, `fusion`, `rock`, `freestyle`, `rap`, `G-funk`, `hyperpop`, `reggae`, `funk`, `disco`, `pop`, `dnb`, `breakbeat`, `house`, `techno`, `sample`, `typebeat`, `Acoustic`, `drumless`, `fouronthefloor`, `dub`
+> `afro`, `jazz`, `fusion`, `rock`, `freestyle`, `rap`, `G-funk`, `hyperpop`, `reggae`, `funk`, `disco`, `pop`, `dnb`, `breakbeat`, `house`, `techno`, `sample`, `typebeat`, `Acoustic`, `drumless`, `fouronthefloor`
 
 ---
 
@@ -128,7 +128,7 @@ MODE FULL                                       MODE ECO
 | Nom de l'artiste                        |     | Nom de l'artiste                        |
 | TAG 1 · TAG 2 · TAG 3                   |     | TAG 1 · TAG 2 · TAG 3                   |
 | PROPOSE PAR (NOM) (si contributeur)     |     | PROPOSE PAR (NOM) (si contributeur)     |
-| | VOTES : disco x3 · funk · dub         |     | | VOTES : disco x3 · funk · dub         |
+| | VOTES : disco x3 · funk · house       |     | | VOTES : disco x3 · funk · house       |
 | [ LECTURE ] [ SKIP ] (si typebeat+rap)  |     | [ LECTURE ] [ SKIP ] (si typebeat+rap)  |
 |-----------------------------------------|     |-----------------------------------------|
 | AGENDA : 30/12 20:00–21:00 · ... [MON]  |     |                                         |

@@ -129,6 +129,8 @@ def _build_html(payload: dict) -> str:
     }}
     #graph-wrap {{
       position: relative;
+      height: 100vh;
+      min-height: 0;
       border-right: 1px solid rgba(244, 228, 193, 0.25);
     }}
     #network {{
@@ -208,13 +210,26 @@ def _build_html(payload: dict) -> str:
     <div class="toolbar">
       <button id="btn-mode-match" class="active">Potentiel (MatchMatrix)</button>
       <button id="btn-mode-history">Historique réel</button>
+      <button id="btn-mode-macro">Vue Groupes (Macro)</button>
       <label>
         Seuil: <span id="thresh-val">0.72</span>
         <input id="thresh-slider" type="range" min="0.65" max="0.86" step="0.01" value="0.72" />
       </label>
       <label>
+        Taille:
+        <select id="size-metric">
+          <option value="mixed">Mixte (Pont+Hub)</option>
+          <option value="betweenness">Pont (Betweenness)</option>
+          <option value="degree">Hub (Degré)</option>
+          <option value="plays">Diffusions</option>
+        </select>
+      </label>
+      <label>
         Tag:
         <select id="tag-filter"><option value="">Tous</option></select>
+      </label>
+      <label title="Atténue le reste du graphe au clic sur un morceau">
+        <input id="chk-focus" type="checkbox" checked /> Focus
       </label>
       <input id="search-input" type="text" placeholder="Rechercher titre / artiste..." />
       <button id="btn-reset">Tout afficher</button>
@@ -250,6 +265,7 @@ def _build_html(payload: dict) -> str:
 <script>
 const DATA = {data_json};
 const nodeMap = new Map(DATA.nodes.map(n => [n.id, n]));
+const keyNodeSet = new Set(DATA.key_node_ids || []);
 
 const tagSelect = document.getElementById("tag-filter");
 DATA.all_tags.forEach(t => {{
@@ -261,30 +277,95 @@ DATA.all_tags.forEach(t => {{
 let currentMode = "match";
 let currentThreshold = 0.72;
 let currentTag = "";
+let currentClusterId = null;
+let currentSizeMetric = "mixed";
+let selectedNodeId = null;
 let physicsEnabled = true;
 
-const visNodes = new vis.DataSet(DATA.nodes.map(n => ({{
-  id: n.id,
-  label: n.short_label,
-  title: `${{n.titre}} — ${{n.artiste}}\\nTags: ${{n.tags}}\\nBPM: ${{n.bpm || '?'}} | Camelot: ${{n.camelot || '?'}}\\nPont: ${{n.betweenness.toFixed(4)}} | Voisins(>=0.72): ${{n.degree}}`,
-  color: {{
-    background: n.color,
-    border: "#f4e4c1",
-    highlight: {{ background: "#ffffff", border: "#e02418" }},
-  }},
-  size: Math.max(8, Math.min(34, 8 + n.betweenness * 260 + n.degree * 0.45)),
-  font: {{ color: "#f4e4c1", size: 10 }},
-}})));
+function computeNodeSize(n) {{
+  if (currentSizeMetric === "betweenness") {{
+    return Math.max(7, Math.min(38, 7 + n.betweenness * 420));
+  }}
+  if (currentSizeMetric === "degree") {{
+    return Math.max(7, Math.min(38, 7 + n.degree * 0.65));
+  }}
+  if (currentSizeMetric === "plays") {{
+    return Math.max(7, Math.min(38, 7 + Math.sqrt(n.play_count || 0) * 4.5));
+  }}
+  return Math.max(8, Math.min(34, 8 + n.betweenness * 260 + n.degree * 0.45));
+}}
 
+function buildTrackVisNodes() {{
+  return DATA.nodes.map(n => ({{
+    id: n.id,
+    label: keyNodeSet.has(n.id) ? n.short_label : "",
+    title: `${{n.titre}} — ${{n.artiste}}\\nTags: ${{n.tags}}\\nBPM: ${{n.bpm || '?'}} | Camelot: ${{n.camelot || '?'}}\\nPont: ${{n.betweenness.toFixed(4)}} | Voisins(>=0.72): ${{n.degree}} | Diffusions: ${{n.play_count}}`,
+    color: {{
+      background: n.color,
+      border: "#f4e4c1",
+      highlight: {{ background: "#ffffff", border: "#e02418" }},
+    }},
+    size: computeNodeSize(n),
+    font: {{ color: "#f4e4c1", size: 10 }},
+  }}));
+}}
+
+const visNodes = new vis.DataSet(buildTrackVisNodes());
 const visEdges = new vis.DataSet([]);
 
-function rebuildEdges() {{
+function nodeMatchesFilter(id) {{
+  const n = nodeMap.get(id);
+  if (!n) return false;
+  if (currentTag && !n.tag_list.includes(currentTag)) return false;
+  if (currentClusterId !== null && n.cluster !== currentClusterId) return false;
+  return true;
+}}
+
+function rebuildGraph() {{
+  if (currentMode === "macro") {{
+    const macroNodes = DATA.clusters.map(c => ({{
+      id: `cluster-${{c.id}}`,
+      label: `${{c.top_tags.slice(0, 2).join(" / ") || "groupe"}}\\n(${{c.count}} titres)`,
+      title: `Cluster #${{c.id}} · ${{c.count}} titres\\nTop tags: ${{c.top_tags.join(", ")}}`,
+      color: {{
+        background: c.color,
+        border: "#f4e4c1",
+        highlight: {{ background: "#ffffff", border: "#e02418" }},
+      }},
+      size: Math.max(16, Math.min(54, 14 + Math.sqrt(c.count) * 4.2)),
+      font: {{ color: "#f4e4c1", size: 12, bold: true }},
+    }}));
+    const macroEdges = (DATA.cluster_edges || []).map(e => ({{
+      id: `ce-${{e.from}}-${{e.to}}`,
+      from: `cluster-${{e.from}}`,
+      to: `cluster-${{e.to}}`,
+      label: String(e.count),
+      width: Math.max(1, Math.min(9, 0.8 + Math.log2(1 + e.count) * 1.4)),
+      color: {{ color: "rgba(244, 228, 193, 0.35)", highlight: "#e02418" }},
+      font: {{ color: "rgba(244, 228, 193, 0.7)", size: 9, strokeWidth: 0 }},
+    }}));
+    visNodes.clear();
+    visNodes.add(macroNodes);
+    visEdges.clear();
+    visEdges.add(macroEdges);
+    stabilizeAndFit(120);
+    return;
+  }}
+
+  // S'assurer que les nœuds morceaux sont chargés si on vient du mode macro
+  let reloadedTracks = false;
+  if (visNodes.get(DATA.nodes[0]?.id) === null) {{
+    visNodes.clear();
+    visNodes.add(buildTrackVisNodes());
+    reloadedTracks = true;
+  }}
+
   const list = [];
   if (currentMode === "match") {{
     const seen = new Set();
     for (const e of DATA.match_edges) {{
       if (e.score < currentThreshold) continue;
-      if (currentTag && !nodeMatchesTag(e.from, currentTag) && !nodeMatchesTag(e.to, currentTag)) continue;
+      if ((currentTag || currentClusterId !== null) && !nodeMatchesFilter(e.from) && !nodeMatchesFilter(e.to)) continue;
       const key = e.from < e.to ? `${{e.from}}-${{e.to}}` : `${{e.to}}-${{e.from}}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -298,7 +379,7 @@ function rebuildEdges() {{
     }}
   }} else {{
     for (const e of DATA.history_edges) {{
-      if (currentTag && !nodeMatchesTag(e.from, currentTag) && !nodeMatchesTag(e.to, currentTag)) continue;
+      if ((currentTag || currentClusterId !== null) && !nodeMatchesFilter(e.from) && !nodeMatchesFilter(e.to)) continue;
       list.push({{
         id: `h-${{e.from}}-${{e.to}}`,
         from: e.from,
@@ -311,23 +392,65 @@ function rebuildEdges() {{
   }}
   visEdges.clear();
   visEdges.add(list);
-}}
-
-function nodeMatchesTag(id, tag) {{
-  const n = nodeMap.get(id);
-  return n && n.tag_list.includes(tag);
+  applyNodeFilter();
+  if (reloadedTracks) {{
+    stabilizeAndFit(160);
+  }}
 }}
 
 function applyNodeFilter() {{
+  if (currentMode === "macro") return;
   const q = document.getElementById("search-input").value.trim().toLowerCase();
+  const focusActive = document.getElementById("chk-focus").checked && selectedNodeId !== null;
+  const scale = network ? network.getScale() : 1.0;
+
+  let focusNeighbors = null;
+  if (focusActive) {{
+    focusNeighbors = new Set([selectedNodeId]);
+    const edgeUpdates = [];
+    for (const e of visEdges.get()) {{
+      const connected = e.from === selectedNodeId || e.to === selectedNodeId;
+      if (connected) {{
+        focusNeighbors.add(e.from);
+        focusNeighbors.add(e.to);
+      }}
+      edgeUpdates.push({{
+        id: e.id,
+        color: {{
+          color: connected
+            ? (currentMode === "history" ? "rgba(224, 36, 24, 0.9)" : "rgba(244, 228, 193, 0.72)")
+            : "rgba(244, 228, 193, 0.03)",
+          highlight: "#e02418",
+        }},
+      }});
+    }}
+    visEdges.update(edgeUpdates);
+  }} else {{
+    const baseColor = currentMode === "history" ? "rgba(224, 36, 24, 0.55)" : "rgba(244, 228, 193, 0.22)";
+    visEdges.update(visEdges.get().map(e => ({{
+      id: e.id,
+      color: {{ color: baseColor, highlight: currentMode === "history" ? "#ffffff" : "#e02418" }},
+    }})));
+  }}
+
+  const hasFilter = Boolean(currentTag || currentClusterId !== null || q);
   const updates = DATA.nodes.map(n => {{
-    const matchTag = !currentTag || n.tag_list.includes(currentTag);
+    const matchFilter = nodeMatchesFilter(n.id);
     const matchSearch = !q || n.titre.toLowerCase().includes(q) || n.artiste.toLowerCase().includes(q);
-    const visible = matchTag && matchSearch;
+    let visible = matchFilter && matchSearch;
+    if (focusActive) {{
+      visible = visible && focusNeighbors.has(n.id);
+    }}
+    const showLabel = focusActive
+      ? visible
+      : (hasFilter ? visible : (scale >= 1.15 || keyNodeSet.has(n.id)));
+
     return {{
       id: n.id,
-      opacity: visible ? 1.0 : 0.1,
-      font: {{ color: visible ? "#f4e4c1" : "rgba(244,228,193,0.15)", size: 10 }},
+      size: computeNodeSize(n),
+      label: showLabel ? n.short_label : "",
+      opacity: visible ? 1.0 : (focusActive ? 0.06 : 0.1),
+      font: {{ color: visible ? "#f4e4c1" : "rgba(244,228,193,0.12)", size: 10 }},
     }};
   }});
   visNodes.update(updates);
@@ -347,16 +470,36 @@ const network = new vis.Network(
   }}
 );
 
+function stabilizeAndFit(iterations = 140) {{
+  physicsEnabled = true;
+  network.setOptions({{ physics: true }});
+  network.once("stabilizationIterationsDone", () => {{
+    physicsEnabled = false;
+    network.setOptions({{ physics: false }});
+    network.fit({{ animation: {{ duration: 250 }} }});
+  }});
+  network.stabilize(iterations);
+}}
+
 network.once("stabilizationIterationsDone", () => {{
   physicsEnabled = false;
   network.setOptions({{ physics: false }});
 }});
 
-rebuildEdges();
+network.on("zoom", () => {{
+  if (currentMode !== "macro") applyNodeFilter();
+}});
+
+rebuildGraph();
 
 function focusNode(id) {{
+  if (currentMode === "macro") {{
+    setMode("match");
+  }}
   const n = nodeMap.get(id);
   if (!n) return;
+  selectedNodeId = id;
+  applyNodeFilter();
   network.selectNodes([id]);
   network.focus(id, {{ scale: 1.35, animation: {{ duration: 350 }} }});
   const panel = document.getElementById("selected-panel");
@@ -395,7 +538,25 @@ function focusNode(id) {{
 }}
 
 network.on("click", params => {{
-  if (params.nodes.length) focusNode(params.nodes[0]);
+  if (!params.nodes.length) {{
+    if (selectedNodeId !== null && currentMode !== "macro") {{
+      selectedNodeId = null;
+      applyNodeFilter();
+    }}
+    return;
+  }}
+  const clicked = params.nodes[0];
+  if (currentMode === "macro" && typeof clicked === "string" && clicked.startsWith("cluster-")) {{
+    const cid = parseInt(clicked.replace("cluster-", ""), 10);
+    currentClusterId = cid;
+    currentTag = "";
+    tagSelect.value = "";
+    selectedNodeId = null;
+    setMode("match");
+    network.fit({{ animation: {{ duration: 300 }} }});
+    return;
+  }}
+  focusNode(clicked);
 }});
 
 function populateSidebarList(elId, items, formatter) {{
@@ -413,10 +574,15 @@ DATA.clusters.forEach(c => {{
   const li = document.createElement("li");
   li.innerHTML = `<span class="cluster-dot" style="background:${{c.color}}"></span><strong>${{c.count}} titres</strong> · ${{c.top_tags.join(", ")}}`;
   li.onclick = () => {{
-    tagSelect.value = c.top_tags[0] || "";
-    currentTag = tagSelect.value;
-    rebuildEdges();
-    applyNodeFilter();
+    currentClusterId = c.id;
+    currentTag = "";
+    tagSelect.value = "";
+    selectedNodeId = null;
+    if (currentMode === "macro") {{
+      setMode("match");
+    }} else {{
+      rebuildGraph();
+    }}
   }};
   clusterUl.appendChild(li);
 }});
@@ -431,36 +597,50 @@ populateSidebarList("isolated-list", DATA.isolated, n =>
   `<span class="cluster-dot" style="background:${{n.color}}"></span><strong>${{n.titre}}</strong> <span class="muted">(${{n.tags}}) · max ${{n.max_score.toFixed(3)}}</span>`
 );
 
-document.getElementById("btn-mode-match").onclick = () => {{
-  currentMode = "match";
-  document.getElementById("btn-mode-match").classList.add("active");
-  document.getElementById("btn-mode-history").classList.remove("active");
-  rebuildEdges();
-}};
-document.getElementById("btn-mode-history").onclick = () => {{
-  currentMode = "history";
-  document.getElementById("btn-mode-history").classList.add("active");
-  document.getElementById("btn-mode-match").classList.remove("active");
-  rebuildEdges();
+function setMode(mode) {{
+  currentMode = mode;
+  document.getElementById("btn-mode-match").classList.toggle("active", mode === "match");
+  document.getElementById("btn-mode-history").classList.toggle("active", mode === "history");
+  document.getElementById("btn-mode-macro").classList.toggle("active", mode === "macro");
+  rebuildGraph();
+}}
+
+document.getElementById("btn-mode-match").onclick = () => setMode("match");
+document.getElementById("btn-mode-history").onclick = () => setMode("history");
+document.getElementById("btn-mode-macro").onclick = () => {{
+  selectedNodeId = null;
+  setMode("macro");
+  network.fit({{ animation: {{ duration: 300 }} }});
 }};
 document.getElementById("thresh-slider").oninput = e => {{
   currentThreshold = parseFloat(e.target.value);
   document.getElementById("thresh-val").textContent = currentThreshold.toFixed(2);
-  rebuildEdges();
+  rebuildGraph();
 }};
+document.getElementById("size-metric").onchange = e => {{
+  currentSizeMetric = e.target.value;
+  applyNodeFilter();
+}};
+document.getElementById("chk-focus").onchange = () => applyNodeFilter();
 tagSelect.onchange = e => {{
   currentTag = e.target.value;
-  rebuildEdges();
-  applyNodeFilter();
+  currentClusterId = null;
+  selectedNodeId = null;
+  rebuildGraph();
 }};
 document.getElementById("search-input").oninput = () => applyNodeFilter();
 document.getElementById("btn-reset").onclick = () => {{
   currentTag = "";
+  currentClusterId = null;
+  selectedNodeId = null;
   tagSelect.value = "";
   document.getElementById("search-input").value = "";
   document.getElementById("selected-panel").style.display = "none";
-  rebuildEdges();
-  applyNodeFilter();
+  if (currentMode === "macro") {{
+    setMode("match");
+  }} else {{
+    rebuildGraph();
+  }}
   network.fit({{ animation: {{ duration: 300 }} }});
 }};
 document.getElementById("btn-physics").onclick = () => {{
@@ -589,6 +769,28 @@ async def generate_graph(stdout_mode: bool, out_path: str) -> None:
     top_bridges = sorted(nodes_data, key=lambda n: n["betweenness"], reverse=True)[:12]
     top_hubs = sorted(nodes_data, key=lambda n: (n["degree"], n["max_score"]), reverse=True)[:12]
     isolated = sorted(nodes_data, key=lambda n: (n["degree"], n["max_score"]))[:12]
+    key_node_ids = sorted({n["id"] for n in top_bridges} | {n["id"] for n in top_hubs})
+
+    # Liens inter-clusters pour la vue Macro
+    valid_clusters = {c["id"] for c in clusters_info}
+    inter_cluster: Counter[Tuple[int, int]] = Counter()
+    for u, nbrs in adj_strong.items():
+        cu = communities[u]
+        if cu not in valid_clusters:
+            continue
+        for v in nbrs:
+            if u >= v:
+                continue
+            cv = communities[v]
+            if cv not in valid_clusters or cu == cv:
+                continue
+            pair = (cu, cv) if cu < cv else (cv, cu)
+            inter_cluster[pair] += 1
+
+    cluster_edges = [
+        {"from": a, "to": b, "count": cnt}
+        for (a, b), cnt in inter_cluster.most_common()
+    ]
 
     strong_edge_pairs = sum(len(v) for v in adj_strong.values()) // 2
     payload = {
@@ -600,6 +802,8 @@ async def generate_graph(stdout_mode: bool, out_path: str) -> None:
         },
         "all_tags": all_tags,
         "clusters": clusters_info,
+        "cluster_edges": cluster_edges,
+        "key_node_ids": key_node_ids,
         "nodes": nodes_data,
         "match_edges": match_edges,
         "history_edges": history_edges,

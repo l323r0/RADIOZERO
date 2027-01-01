@@ -234,10 +234,10 @@ def test_match_matrix_detects_catalog_changes():
         SimpleNamespace(id=2, tags="rock"),
         SimpleNamespace(id=3, tags="jazz, fusion"),
         SimpleNamespace(id=4, tags="jazz, fusion, afro"),
-        SimpleNamespace(id=5, tags="jazz, dub"),
+        SimpleNamespace(id=5, tags="jazz, disco"),
     ])
-    assert matrix.get_related_tags("jazz", limit=5) == ["afro", "dub", "fusion"] or matrix.get_related_tags("jazz", limit=5)[0] == "fusion"
-    assert matrix.get_related_tags("jazz", limit=5) == ["fusion", "afro", "dub"]
+    assert matrix.get_related_tags("jazz", limit=5) == ["afro", "disco", "fusion"] or matrix.get_related_tags("jazz", limit=5)[0] == "fusion"
+    assert matrix.get_related_tags("jazz", limit=5) == ["fusion", "afro", "disco"]
     assert matrix.get_related_tags(None) == []
 
     print("SUCCESS: La matrice détecte les changements de catalogue et de métadonnées.")
@@ -1270,7 +1270,7 @@ def test_youtube_suggestions_and_admin_queue():
         else:
             raise AssertionError(f"URL invalide acceptée : {bad_url}")
 
-    assert radio._normalize_suggestion_tags(" Jazz , dub , jazz ") == "jazz,dub"
+    assert radio._normalize_suggestion_tags(" Jazz , reggae , jazz ") == "jazz,reggae"
     assert radio._normalize_suggestion_tags("   ") is None
 
     async def verify():
@@ -1288,7 +1288,7 @@ def test_youtube_suggestions_and_admin_queue():
 
         req = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), headers={})
         res = await radio.submit_track_suggestion(
-            radio.TrackSuggestionInput(youtube_url="https://youtu.be/dQw4w9WgXcQ", tags="Jazz, Dub"),
+            radio.TrackSuggestionInput(youtube_url="https://youtu.be/dQw4w9WgXcQ", tags="Jazz, Reggae"),
             req,
             FakeSuggestSession(),
             None,
@@ -1297,7 +1297,7 @@ def test_youtube_suggestions_and_admin_queue():
             "ok": True,
             "id": 7,
             "youtube_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-            "tags": "jazz,dub",
+            "tags": "jazz,reggae",
         }
         assert len(added) == 1 and added[0].status == "pending"
 
@@ -1541,7 +1541,7 @@ def test_live_metadata_and_vote_ws_broadcast():
         # Pre-ramp banner: hidden at T-20 min, visible with en_cours=False at T-5 min
         far_creneau = SimpleNamespace(
             raison="Bientôt",
-            tags_focus="dub",
+            tags_focus="reggae",
             checkin_ok=True,
             checkin_at=datetime.utcnow() - timedelta(minutes=10),
             debut=datetime.utcnow() + timedelta(minutes=20),
@@ -1552,7 +1552,7 @@ def test_live_metadata_and_vote_ws_broadcast():
 
         near_creneau = SimpleNamespace(
             raison="Bientôt",
-            tags_focus="dub",
+            tags_focus="reggae",
             checkin_ok=True,
             checkin_at=datetime.utcnow() - timedelta(minutes=10),
             debut=datetime.utcnow() + timedelta(minutes=5),
@@ -1608,12 +1608,12 @@ def test_live_metadata_and_vote_ws_broadcast():
 
             # Up to 5 voted tags are returned in broadcasts
             await votes.submit_vote(
-                VoteInput(tags=["afro", "dub", "funk", "house", "jazz", "rock"], track_id=99),
+                VoteInput(tags=["afro", "disco", "funk", "house", "jazz", "rock"], track_id=99),
                 other_same_ip,
                 Response(),
                 rel_redis,
             )
-            assert broadcasts[-1]["audience_tags"] == ["house", "afro", "dub", "funk", "jazz"]
+            assert broadcasts[-1]["audience_tags"] == ["house", "afro", "disco", "funk", "jazz"]
 
             # Créneau UTC conversion, 12h-00h Paris window, 7-day horizon, and overlap guard
             from zoneinfo import ZoneInfo

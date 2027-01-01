@@ -45,7 +45,7 @@ def _escape_annotate_value(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ").replace("\r", " ")
 
 
-_ELECTRONIC_TAGS = {"house", "techno", "dub", "dnb", "breakbeat", "fouronthefloor"}
+_ELECTRONIC_TAGS = {"house", "techno", "dnb", "breakbeat", "fouronthefloor"}
 
 
 def _snap_to_downbeat(target: float, ticks, max_offset: float = 0.5) -> float:

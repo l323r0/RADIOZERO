@@ -14,7 +14,7 @@ from collections import Counter, defaultdict, deque
 import json
 import random
 import sys
-from typing import Dict, List, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from sqlalchemy import select
 
@@ -104,6 +104,93 @@ def _label_propagation(
     return {v: remap[lbl] for v, lbl in labels.items()}
 
 
+def _merge_into_archipels(
+    communities: Dict[int, int],
+    tracks: List[Track],
+    weighted_adj: Dict[int, List[Tuple[int, float]]],
+    max_archipels: int = 10,
+    min_size: int = 18,
+) -> Dict[int, int]:
+    """Regroupe les micro-clusters en ~8-10 grands archipels distincts et lisibles."""
+    groups: Dict[int, Set[int]] = defaultdict(set)
+    for tid, cid in communities.items():
+        groups[cid].add(tid)
+
+    track_tags: Dict[int, List[str]] = {
+        int(t.id): [tg.strip().lower() for tg in (t.tags or "").split(",") if tg.strip()]
+        for t in tracks
+    }
+
+    def dominant_tag(c_nodes: Set[int]) -> str:
+        c = Counter()
+        for tid in c_nodes:
+            for tg in track_tags.get(tid, []):
+                c[tg] += 1
+        return c.most_common(1)[0][0] if c else ""
+
+    def best_target(src_cid: int) -> Optional[int]:
+        scores: Dict[int, float] = defaultdict(float)
+        for u in groups[src_cid]:
+            for v, w in weighted_adj.get(u, []):
+                vc = communities[v]
+                if vc != src_cid and vc in groups:
+                    scores[vc] += w
+        if not scores:
+            return None
+        return max(scores.items(), key=lambda kv: kv[1])[0]
+
+    # 1) Fusionner les petits clusters (< min_size) vers leur voisin le plus fort
+    changed = True
+    while changed and len(groups) > max_archipels:
+        changed = False
+        small = sorted(
+            [cid for cid, nodes in groups.items() if len(nodes) < min_size],
+            key=lambda c: len(groups[c]),
+        )
+        for cid in small:
+            if cid not in groups or len(groups) <= max_archipels:
+                continue
+            tgt = best_target(cid)
+            if tgt is not None:
+                for u in groups[cid]:
+                    communities[u] = tgt
+                    groups[tgt].add(u)
+                del groups[cid]
+                changed = True
+
+    # 2) Fusionner les clusters partageant le même tag dominant jusqu'à <= max_archipels
+    while len(groups) > max_archipels:
+        by_dom: Dict[str, List[int]] = defaultdict(list)
+        for cid, nodes in groups.items():
+            by_dom[dominant_tag(nodes)].append(cid)
+        merged_any = False
+        for _tag, cids in sorted(by_dom.items(), key=lambda kv: len(kv[1]), reverse=True):
+            if len(cids) < 2:
+                continue
+            cids.sort(key=lambda c: len(groups[c]), reverse=True)
+            keep, drop = cids[0], cids[-1]
+            for u in groups[drop]:
+                communities[u] = keep
+                groups[keep].add(u)
+            del groups[drop]
+            merged_any = True
+            break
+        if not merged_any:
+            # Fusionner le plus petit cluster vers son meilleur voisin
+            smallest = min(groups.keys(), key=lambda c: len(groups[c]))
+            tgt = best_target(smallest)
+            if tgt is None:
+                break
+            for u in groups[smallest]:
+                communities[u] = tgt
+                groups[tgt].add(u)
+            del groups[smallest]
+
+    counts = Counter(communities.values())
+    remap = {lbl: idx for idx, (lbl, _) in enumerate(counts.most_common())}
+    return {v: remap[lbl] for v, lbl in communities.items()}
+
+
 def _build_html(payload: dict) -> str:
     data_json = json.dumps(payload, ensure_ascii=False)
     return f"""<!DOCTYPE html>
@@ -140,12 +227,24 @@ def _build_html(payload: dict) -> str:
     .toolbar {{
       position: absolute;
       top: 12px; left: 12px; right: 12px;
-      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
-      background: rgba(0, 0, 0, 0.86);
+      display: flex; flex-direction: column; gap: 6px;
+      background: rgba(0, 0, 0, 0.9);
       border: 1px solid rgba(244, 228, 193, 0.35);
       padding: 8px 10px;
       z-index: 10;
       font-size: 12px;
+    }}
+    .toolbar-row {{
+      display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    }}
+    .toolbar-settings {{
+      display: none;
+      flex-wrap: wrap; gap: 10px; align-items: center;
+      padding-top: 6px;
+      border-top: 1px solid rgba(244, 228, 193, 0.18);
+    }}
+    .toolbar-settings.open {{
+      display: flex;
     }}
     .toolbar label {{ display: flex; align-items: center; gap: 6px; }}
     .toolbar select, .toolbar input[type="text"], .toolbar button, .toolbar .back-link {{
@@ -162,6 +261,39 @@ def _build_html(payload: dict) -> str:
     .toolbar .back-link:hover {{
       background: #f4e4c1;
       color: #000000;
+    }}
+    .side-tabs {{
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      border: 1px solid rgba(244, 228, 193, 0.35);
+      margin: 10px 0 8px;
+    }}
+    .side-tab {{
+      background: #050505;
+      color: #f4e4c1;
+      border: none;
+      border-right: 1px solid rgba(244, 228, 193, 0.35);
+      padding: 6px 4px;
+      font-family: inherit;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      cursor: pointer;
+    }}
+    .side-tab:last-child {{ border-right: none; }}
+    .side-tab.active {{
+      background: #f4e4c1;
+      color: #000000;
+      font-weight: 700;
+    }}
+    .archipel-bar {{
+      height: 3px;
+      background: rgba(244, 228, 193, 0.15);
+      margin-top: 4px;
+    }}
+    .archipel-bar > span {{
+      display: block;
+      height: 100%;
     }}
     @media (max-width: 768px) {{
       html, body {{
@@ -238,33 +370,38 @@ def _build_html(payload: dict) -> str:
 <div class="layout">
   <div id="graph-wrap">
     <div class="toolbar">
-      <a href="/" class="back-link">&larr; ANTENNE</a>
-      <button id="btn-mode-match" class="active">Potentiel (MatchMatrix)</button>
-      <button id="btn-mode-history">Historique réel</button>
-      <button id="btn-mode-macro">Vue Groupes (Macro)</button>
-      <label>
-        Seuil: <span id="thresh-val">0.72</span>
-        <input id="thresh-slider" type="range" min="0.65" max="0.86" step="0.01" value="0.72" />
-      </label>
-      <label>
-        Taille:
-        <select id="size-metric">
-          <option value="mixed">Mixte (Pont+Hub)</option>
-          <option value="betweenness">Pont (Betweenness)</option>
-          <option value="degree">Hub (Degré)</option>
-          <option value="plays">Diffusions</option>
-        </select>
-      </label>
-      <label>
-        Tag:
-        <select id="tag-filter"><option value="">Tous</option></select>
-      </label>
-      <label title="Atténue le reste du graphe au clic sur un morceau">
-        <input id="chk-focus" type="checkbox" checked /> Focus
-      </label>
-      <input id="search-input" type="text" placeholder="Rechercher titre / artiste..." />
-      <button id="btn-reset">Tout afficher</button>
-      <button id="btn-physics">Physique ON/OFF</button>
+      <div class="toolbar-row">
+        <a href="/" class="back-link">&larr; ANTENNE</a>
+        <button id="btn-mode-macro" class="active">Archipels</button>
+        <button id="btn-mode-match">Liens musicaux</button>
+        <button id="btn-mode-history">Histoire jouée</button>
+        <select id="tag-filter" aria-label="Filtrer par tag"><option value="">Tous les tags</option></select>
+        <input id="search-input" type="text" placeholder="Rechercher..." />
+        <button id="btn-reset">Reset</button>
+        <button id="btn-toggle-settings">&#9881; Réglages</button>
+      </div>
+      <div id="toolbar-settings" class="toolbar-settings">
+        <label>
+          Seuil: <span id="thresh-val">0.72</span>
+          <input id="thresh-slider" type="range" min="0.65" max="0.86" step="0.01" value="0.72" />
+        </label>
+        <label>
+          Taille:
+          <select id="size-metric">
+            <option value="mixed">Mixte (Pont+Hub)</option>
+            <option value="betweenness">Pont (Betweenness)</option>
+            <option value="degree">Hub (Degré)</option>
+            <option value="plays">Diffusions</option>
+          </select>
+        </label>
+        <label title="Atténue le reste du graphe au clic sur un morceau">
+          <input id="chk-focus" type="checkbox" checked /> Focus
+        </label>
+        <label title="Masque les transitions uniques pour épurer l'historique">
+          <input id="chk-hist-min2" type="checkbox" checked /> Transitions &ge; 2
+        </label>
+        <button id="btn-physics">Physique ON/OFF</button>
+      </div>
     </div>
     <div id="network"></div>
   </div>
@@ -273,23 +410,31 @@ def _build_html(payload: dict) -> str:
     <div class="stat-grid">
       <div class="stat-box"><strong>{payload['stats']['total_tracks']}</strong>Titres actifs</div>
       <div class="stat-box"><strong>{payload['stats']['strong_edges']}</strong>Liens forts (&ge;0.72)</div>
-      <div class="stat-box"><strong>{payload['stats']['clusters']}</strong>Groupes détectés</div>
+      <div class="stat-box"><strong>{payload['stats']['clusters']}</strong>Archipels</div>
       <div class="stat-box"><strong>{payload['stats']['history_transitions']}</strong>Transitions vécues</div>
     </div>
 
     <div id="selected-panel" class="detail-box" style="display:none;"></div>
 
-    <h2>Groupes musicaux (clusters)</h2>
-    <ul id="cluster-list" class="list"></ul>
+    <div class="side-tabs">
+      <button class="side-tab active" data-tab="archipels">Archipels</button>
+      <button class="side-tab" data-tab="bridges">Passerelles</button>
+      <button class="side-tab" data-tab="isolated">Hors-piste</button>
+    </div>
 
-    <h2>Top 12 Ponts (relient les univers)</h2>
-    <ul id="bridge-list" class="list"></ul>
-
-    <h2>Top 12 Hubs (les plus compatibles)</h2>
-    <ul id="hub-list" class="list"></ul>
-
-    <h2>Titres les plus isolés</h2>
-    <ul id="isolated-list" class="list"></ul>
+    <div id="pane-archipels" class="side-pane">
+      <ul id="cluster-list" class="list"></ul>
+    </div>
+    <div id="pane-bridges" class="side-pane" style="display:none;">
+      <h2>Top 10 Ponts (relient les univers)</h2>
+      <ul id="bridge-list" class="list"></ul>
+      <h2>Top 10 Hubs (les plus compatibles)</h2>
+      <ul id="hub-list" class="list"></ul>
+    </div>
+    <div id="pane-isolated" class="side-pane" style="display:none;">
+      <h2>Top 10 Titres hors-piste</h2>
+      <ul id="isolated-list" class="list"></ul>
+    </div>
   </aside>
 </div>
 
@@ -305,7 +450,7 @@ DATA.all_tags.forEach(t => {{
   tagSelect.appendChild(opt);
 }});
 
-let currentMode = "match";
+let currentMode = "macro";
 let currentThreshold = 0.72;
 let currentTag = "";
 let currentClusterId = null;
@@ -329,6 +474,7 @@ function computeNodeSize(n) {{
 function buildTrackVisNodes() {{
   return DATA.nodes.map(n => ({{
     id: n.id,
+    shape: "dot",
     label: keyNodeSet.has(n.id) ? n.short_label : "",
     title: `${{n.titre}} — ${{n.artiste}}\\nTags: ${{n.tags}}\\nBPM: ${{n.bpm || '?'}} | Camelot: ${{n.camelot || '?'}}\\nPont: ${{n.betweenness.toFixed(4)}} | Voisins(>=0.72): ${{n.degree}} | Diffusions: ${{n.play_count}}`,
     color: {{
@@ -356,14 +502,15 @@ function rebuildGraph() {{
   if (currentMode === "macro") {{
     const macroNodes = DATA.clusters.map(c => ({{
       id: `cluster-${{c.id}}`,
-      label: `${{c.top_tags.slice(0, 2).join(" / ") || "groupe"}}\\n(${{c.count}} titres)`,
-      title: `Cluster #${{c.id}} · ${{c.count}} titres\\nTop tags: ${{c.top_tags.join(", ")}}`,
+      shape: "dot",
+      label: `${{c.top_tags.slice(0, 2).join(" / ") || "groupe"}}\\n(${{c.count}})`,
+      title: `Archipel #${{c.id + 1}} · ${{c.count}} titres (${{c.pct}}%)\\nTop tags: ${{c.top_tags.join(", ")}}`,
       color: {{
         background: c.color,
         border: "#f4e4c1",
         highlight: {{ background: "#ffffff", border: "#e02418" }},
       }},
-      size: Math.max(16, Math.min(54, 14 + Math.sqrt(c.count) * 4.2)),
+      size: Math.max(18, Math.min(54, 14 + Math.sqrt(c.count) * 3.8)),
       font: {{ color: "#f4e4c1", size: 12, bold: true }},
     }}));
     const macroEdges = (DATA.cluster_edges || []).map(e => ({{
@@ -409,7 +556,9 @@ function rebuildGraph() {{
       }});
     }}
   }} else {{
+    const minCount = document.getElementById("chk-hist-min2").checked ? 2 : 1;
     for (const e of DATA.history_edges) {{
+      if (e.count < minCount) continue;
       if ((currentTag || currentClusterId !== null) && !nodeMatchesFilter(e.from) && !nodeMatchesFilter(e.to)) continue;
       list.push({{
         id: `h-${{e.from}}-${{e.to}}`,
@@ -465,6 +614,14 @@ function applyNodeFilter() {{
   }}
 
   const hasFilter = Boolean(currentTag || currentClusterId !== null || q);
+  const connectedInHistory = new Set();
+  if (currentMode === "history") {{
+    for (const e of visEdges.get()) {{
+      connectedInHistory.add(e.from);
+      connectedInHistory.add(e.to);
+    }}
+  }}
+
   const updates = DATA.nodes.map(n => {{
     const matchFilter = nodeMatchesFilter(n.id);
     const matchSearch = !q || n.titre.toLowerCase().includes(q) || n.artiste.toLowerCase().includes(q);
@@ -472,12 +629,14 @@ function applyNodeFilter() {{
     if (focusActive) {{
       visible = visible && focusNeighbors.has(n.id);
     }}
-    const showLabel = focusActive
-      ? visible
-      : (hasFilter ? visible : (scale >= 1.15 || keyNodeSet.has(n.id)));
+    const hiddenOrphan = currentMode === "history" && !q && !connectedInHistory.has(n.id);
+    const showLabel = hiddenOrphan
+      ? false
+      : (focusActive ? visible : (hasFilter ? visible : (scale >= 1.15 || keyNodeSet.has(n.id))));
 
     return {{
       id: n.id,
+      hidden: hiddenOrphan,
       size: computeNodeSize(n),
       label: showLabel ? n.short_label : "",
       opacity: visible ? 1.0 : (focusActive ? 0.06 : 0.1),
@@ -603,7 +762,10 @@ function populateSidebarList(elId, items, formatter) {{
 const clusterUl = document.getElementById("cluster-list");
 DATA.clusters.forEach(c => {{
   const li = document.createElement("li");
-  li.innerHTML = `<span class="cluster-dot" style="background:${{c.color}}"></span><strong>${{c.count}} titres</strong> · ${{c.top_tags.join(", ")}}`;
+  li.innerHTML = `
+    <div><span class="cluster-dot" style="background:${{c.color}}"></span><strong>${{c.count}} titres</strong> <span class="muted">(${{c.pct}}%) · ${{c.top_tags.join(", ")}}</span></div>
+    <div class="archipel-bar"><span style="width:${{Math.max(4, c.pct)}}%;background:${{c.color}}"></span></div>
+  `;
   li.onclick = () => {{
     currentClusterId = c.id;
     currentTag = "";
@@ -617,6 +779,26 @@ DATA.clusters.forEach(c => {{
   }};
   clusterUl.appendChild(li);
 }});
+
+document.querySelectorAll(".side-tab").forEach(btn => {{
+  btn.onclick = () => {{
+    document.querySelectorAll(".side-tab").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    const target = btn.dataset.tab;
+    document.getElementById("pane-archipels").style.display = target === "archipels" ? "block" : "none";
+    document.getElementById("pane-bridges").style.display = target === "bridges" ? "block" : "none";
+    document.getElementById("pane-isolated").style.display = target === "isolated" ? "block" : "none";
+  }};
+}});
+
+document.getElementById("btn-toggle-settings").onclick = () => {{
+  const el = document.getElementById("toolbar-settings");
+  const open = el.classList.toggle("open");
+  document.getElementById("btn-toggle-settings").classList.toggle("active", open);
+}};
+document.getElementById("chk-hist-min2").onchange = () => {{
+  if (currentMode === "history") rebuildGraph();
+}};
 
 populateSidebarList("bridge-list", DATA.top_bridges, n =>
   `<span class="cluster-dot" style="background:${{n.color}}"></span><strong>${{n.titre}}</strong> <span class="muted">(${{n.tags}}) · ${{n.betweenness.toFixed(4)}}</span>`
@@ -659,7 +841,13 @@ tagSelect.onchange = e => {{
   selectedNodeId = null;
   rebuildGraph();
 }};
-document.getElementById("search-input").oninput = () => applyNodeFilter();
+document.getElementById("search-input").oninput = () => {{
+  if (currentMode === "macro" && document.getElementById("search-input").value.trim()) {{
+    setMode("match");
+  }} else {{
+    applyNodeFilter();
+  }}
+}};
 document.getElementById("btn-reset").onclick = () => {{
   currentTag = "";
   currentClusterId = null;
@@ -667,11 +855,7 @@ document.getElementById("btn-reset").onclick = () => {{
   tagSelect.value = "";
   document.getElementById("search-input").value = "";
   document.getElementById("selected-panel").style.display = "none";
-  if (currentMode === "macro") {{
-    setMode("match");
-  }} else {{
-    rebuildGraph();
-  }}
+  setMode("macro");
   network.fit({{ animation: {{ duration: 300 }} }});
 }};
 document.getElementById("btn-physics").onclick = () => {{
@@ -722,9 +906,10 @@ async def generate_graph(stdout_mode: bool, out_path: str) -> None:
                 weighted_adj[tid].append((other_id, sc))
                 weighted_adj[other_id].append((tid, sc))
 
-    # Centralité & communautés sur les liens forts (>= 0.72)
+    # Centralité & communautés sur les liens forts (>= 0.72), puis fusion en ~10 Archipels
     betweenness = _brandes_betweenness(track_ids, adj_strong)
-    communities = _label_propagation(track_ids, weighted_adj)
+    raw_communities = _label_propagation(track_ids, weighted_adj)
+    communities = _merge_into_archipels(raw_communities, tracks, weighted_adj, max_archipels=10, min_size=18)
 
     # Transitions vécues play_history
     hist_counts: Counter[Tuple[int, int]] = Counter()
@@ -764,6 +949,7 @@ async def generate_graph(stdout_mode: bool, out_path: str) -> None:
         clusters_info.append({
             "id": cid,
             "count": len(items),
+            "pct": round(len(items) * 100.0 / max(1, len(tracks)), 1),
             "color": CLUSTER_PALETTE[cid % len(CLUSTER_PALETTE)],
             "top_tags": [k for k, _ in tag_c.most_common(3)],
         })
@@ -797,9 +983,9 @@ async def generate_graph(stdout_mode: bool, out_path: str) -> None:
             "max_score": round(max_scores[tid], 4),
         })
 
-    top_bridges = sorted(nodes_data, key=lambda n: n["betweenness"], reverse=True)[:12]
-    top_hubs = sorted(nodes_data, key=lambda n: (n["degree"], n["max_score"]), reverse=True)[:12]
-    isolated = sorted(nodes_data, key=lambda n: (n["degree"], n["max_score"]))[:12]
+    top_bridges = sorted(nodes_data, key=lambda n: n["betweenness"], reverse=True)[:10]
+    top_hubs = sorted(nodes_data, key=lambda n: (n["degree"], n["max_score"]), reverse=True)[:10]
+    isolated = sorted(nodes_data, key=lambda n: (n["degree"], n["max_score"]))[:10]
     key_node_ids = sorted({n["id"] for n in top_bridges} | {n["id"] for n in top_hubs})
 
     # Liens inter-clusters pour la vue Macro

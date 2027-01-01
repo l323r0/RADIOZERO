@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -429,6 +430,51 @@ def _fetch_known_youtube_ids_from_db() -> Set[str]:
         return set()
 
 
+def _fetch_approved_suggestions_from_pi(pi_host: str, pi_dir: str) -> List[tuple[int, str, str]]:
+    """Récupère les propositions 'approved' (id, url, tags) depuis PostgreSQL sur le Pi."""
+    sql = (
+        "SELECT id, youtube_url, COALESCE(tags, '') "
+        "FROM track_suggestions WHERE status = 'approved' ORDER BY created_at ASC;"
+    )
+    remote_cmd = (
+        f"cd {pi_dir} && docker compose exec -T postgres "
+        f"psql -U radio_user -d radio_db -At -F '|' -c \"{sql}\""
+    )
+    cmd = ["bash", "-lc", remote_cmd] if pi_host == "local" else ["ssh", pi_host, remote_cmd]
+    try:
+        out = subprocess.check_output(cmd, text=True, timeout=20)
+    except Exception as err:
+        click.secho(f"⚠ Impossible de lire les propositions sur {pi_host} : {err}", fg="yellow")
+        return []
+
+    rows: List[tuple[int, str, str]] = []
+    for line in out.splitlines():
+        line = line.strip()
+        if not line or "|" not in line:
+            continue
+        parts = line.split("|", 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].strip():
+            rows.append((int(parts[0]), parts[1].strip(), parts[2].strip()))
+    return rows
+
+
+def _delete_approved_suggestions_on_pi(ids: List[int], pi_host: str, pi_dir: str) -> None:
+    """Supprime du Pi les propositions 'approved' déjà récupérées."""
+    if not ids:
+        return
+    id_list = ",".join(str(int(i)) for i in ids)
+    remote_cmd = (
+        f"cd {pi_dir} && docker compose exec -T postgres "
+        f"psql -U radio_user -d radio_db -c \"DELETE FROM track_suggestions WHERE id IN ({id_list});\""
+    )
+    cmd = ["bash", "-lc", remote_cmd] if pi_host == "local" else ["ssh", pi_host, remote_cmd]
+    try:
+        subprocess.run(cmd, check=True, timeout=20)
+        click.secho(f"✔ {len(ids)} proposition(s) nettoyée(s) sur {pi_host}.", fg="green")
+    except Exception as err:
+        click.secho(f"⚠ Nettoyage des propositions sur {pi_host} échoué : {err}", fg="yellow")
+
+
 @click.command()
 @click.argument("url", required=False, default=None)
 @click.option(
@@ -498,6 +544,28 @@ def _fetch_known_youtube_ids_from_db() -> Set[str]:
     show_default=True,
     help="Fichier de journalisation des URLs en échec (utile en mode --batch-file).",
 )
+@click.option(
+    "--include-approved",
+    is_flag=True,
+    help="Récupère aussi les propositions YouTube 'approved' depuis le Raspberry Pi.",
+)
+@click.option(
+    "--clear-approved",
+    is_flag=True,
+    help="Supprime du Pi les propositions 'approved' récupérées après téléchargement.",
+)
+@click.option(
+    "--pi-host",
+    default="irigate-cits-rpi@100.91.136.62",
+    show_default=True,
+    help="Hôte SSH du Raspberry Pi ('local' pour exécuter sur le Pi).",
+)
+@click.option(
+    "--pi-dir",
+    default="/home/irigate-cits-rpi/radio",
+    show_default=True,
+    help="Répertoire du projet sur le Raspberry Pi.",
+)
 def main(
     url: Optional[str],
     batch_file: Optional[str],
@@ -509,6 +577,10 @@ def main(
     sleep_interval: int,
     max_sleep_interval: int,
     failed_log: Optional[str],
+    include_approved: bool,
+    clear_approved: bool,
+    pi_host: str,
+    pi_dir: str,
 ):
     """Télécharge une vidéo, une playlist ou un lot d'URLs YouTube pour le pipeline RADIO."""
     urls: List[str] = []
@@ -517,8 +589,24 @@ def main(
     if batch_file:
         urls.extend(_load_batch_urls(batch_file))
 
+    approved_ids: List[int] = []
+    if include_approved:
+        approved_rows = _fetch_approved_suggestions_from_pi(pi_host, pi_dir)
+        if approved_rows:
+            click.secho(f"ℹ {len(approved_rows)} proposition(s) 'approved' récupérée(s) depuis {pi_host} :", fg="cyan")
+            seen_urls = set(urls)
+            for sid, surl, stags in approved_rows:
+                approved_ids.append(sid)
+                tag_note = f" (tags suggérés: {stags})" if stags else ""
+                click.secho(f"  • #{sid} {surl}{tag_note}", fg="cyan")
+                if surl not in seen_urls:
+                    urls.append(surl)
+                    seen_urls.add(surl)
+        else:
+            click.secho("ℹ Aucune proposition 'approved' en attente sur le Pi.", fg="cyan")
+
     if not urls:
-        raise click.UsageError("Fournir une URL ou l'option --batch-file urls.txt.")
+        raise click.UsageError("Fournir une URL, --batch-file urls.txt ou --include-approved.")
 
     known_ids = _fetch_known_youtube_ids_from_db()
     if known_ids:
@@ -556,6 +644,9 @@ def main(
             bold=True,
         )
         click.secho("=" * 70, fg="green", bold=True)
+
+    if clear_approved and approved_ids:
+        _delete_approved_suggestions_on_pi(approved_ids, pi_host, pi_dir)
 
 
 if __name__ == "__main__":

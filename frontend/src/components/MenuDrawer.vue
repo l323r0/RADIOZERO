@@ -4,7 +4,6 @@
       class="menu-brand-row"
       :style="logoSize ? { '--menu-logo-size': `${logoSize}px` } : null"
     >
-      <img src="/icon.svg" alt="RADIO-ZERO" class="menu-logo" />
       <div ref="brandCopyRef" class="menu-brand-copy">
         <h3>Comment ça marche ?</h3>
         <p class="menu-text">
@@ -12,6 +11,7 @@
           <strong>INFLUENCER</strong> pour modifier la programmation en cours.
         </p>
       </div>
+      <img src="/icon.svg" alt="RADIO-ZERO" class="menu-logo" />
     </div>
 
     <div class="menu-actions">

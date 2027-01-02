@@ -220,6 +220,7 @@ services:
     logging: *default-logging
     volumes:
       - ./frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./frontend/security-headers.conf:/etc/nginx/snippets/security-headers.conf:ro
       - ./catalog_graph.html:/usr/share/nginx/html/carte.html:ro
     depends_on:
       - backend

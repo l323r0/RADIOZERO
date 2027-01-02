@@ -18,12 +18,11 @@
             y="256"
             text-anchor="middle"
             fill="#F4E4C1"
-            font-family="Space Grotesk, Helvetica, Arial, sans-serif"
+            font-family="IBM Plex Mono, ui-monospace, monospace"
             font-weight="700"
             font-size="220"
-            letter-spacing="-8"
           >R0</text>
-          <rect x="52" y="340" width="336" height="22" fill="#E02418" />
+          <rect x="88" y="328" width="264" height="22" fill="#E02418" />
         </svg>
         <h1 class="track-title">RADIO-ZERO</h1>
       </div>

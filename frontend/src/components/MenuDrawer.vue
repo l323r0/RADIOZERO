@@ -1,8 +1,11 @@
 <template>
   <section id="menu-panel" class="drawer menu-drawer">
-    <div class="menu-brand-row">
-      <img src="/icon.svg" alt="RADIO-ZERO" class="menu-logo" width="68" height="68" />
-      <div class="menu-brand-copy">
+    <div
+      class="menu-brand-row"
+      :style="logoSize ? { '--menu-logo-size': `${logoSize}px` } : null"
+    >
+      <img src="/icon.svg" alt="RADIO-ZERO" class="menu-logo" />
+      <div ref="brandCopyRef" class="menu-brand-copy">
         <h3>Comment ça marche ?</h3>
         <p class="menu-text">
           Webradio démocratique 24/7/365 pour encore quelques jours: utilise
@@ -179,7 +182,7 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 const props = defineProps({
   apiBase: {
@@ -207,6 +210,31 @@ const props = defineProps({
 const emit = defineEmits(["reservation-saved", "refresh-upcoming"]);
 
 const activeMenuPanel = ref(null);
+const brandCopyRef = ref(null);
+const logoSize = ref(0);
+let brandResizeObserver = null;
+
+function syncLogoSize() {
+  const el = brandCopyRef.value;
+  if (!el) return;
+  const h = Math.round(el.getBoundingClientRect().height);
+  const maxW = Math.round(window.innerWidth * 0.34);
+  logoSize.value = Math.max(48, Math.min(h, maxW));
+}
+
+onMounted(() => {
+  syncLogoSize();
+  if (typeof ResizeObserver !== "undefined" && brandCopyRef.value) {
+    brandResizeObserver = new ResizeObserver(syncLogoSize);
+    brandResizeObserver.observe(brandCopyRef.value);
+  }
+  window.addEventListener("resize", syncLogoSize);
+});
+
+onBeforeUnmount(() => {
+  if (brandResizeObserver) brandResizeObserver.disconnect();
+  window.removeEventListener("resize", syncLogoSize);
+});
 const suggestionUrl = ref("");
 const suggestionTags = ref("");
 const suggestionSubmitting = ref(false);

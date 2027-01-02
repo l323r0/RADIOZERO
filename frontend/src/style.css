@@ -268,6 +268,27 @@
 .menu-drawer {
   margin-top: clamp(0.9rem, 3vw, 1.5rem);
 }
+.menu-brand-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+}
+.menu-logo {
+  flex-shrink: 0;
+  width: 68px;
+  height: 68px;
+  display: block;
+}
+.menu-brand-copy {
+  flex: 1;
+  min-width: 0;
+}
+.beta-logo {
+  width: 76px;
+  height: 76px;
+  display: block;
+  margin-bottom: 1rem;
+}
 .drawer h3 {
   margin: 0 0 1.15rem;
   font-size: clamp(1.1rem, 2.4vw, 1.32rem);
@@ -764,6 +785,13 @@
     bottom: 4rem;
     padding: 0.55rem 0.6rem;
     gap: 0.55rem;
+  }
+  .menu-brand-row {
+    gap: 0.75rem;
+  }
+  .menu-logo {
+    width: 52px;
+    height: 52px;
   }
 }
 

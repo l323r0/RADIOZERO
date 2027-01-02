@@ -4,6 +4,7 @@
     <ReservationView v-else-if="reservationToken" :token="reservationToken" />
 
     <main v-else-if="betaLocked" class="center-stage beta-gate">
+      <img src="/icon.svg" alt="RADIO-ZERO" class="beta-logo" width="76" height="76" />
       <h1 class="track-title">RADIO-ZERO</h1>
       <form class="gate-form" @submit.prevent="submitBetaPassword()">
         <input

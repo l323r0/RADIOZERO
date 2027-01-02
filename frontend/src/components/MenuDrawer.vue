@@ -1,10 +1,15 @@
 <template>
   <section id="menu-panel" class="drawer menu-drawer">
-    <h3>Comment ça marche ?</h3>
-    <p class="menu-text">
-      Webradio démocratique 24/7/365 pour encore quelques jours: utilise
-      <strong>INFLUENCER</strong> pour modifier la programmation en cours.
-    </p>
+    <div class="menu-brand-row">
+      <img src="/icon.svg" alt="RADIO-ZERO" class="menu-logo" width="68" height="68" />
+      <div class="menu-brand-copy">
+        <h3>Comment ça marche ?</h3>
+        <p class="menu-text">
+          Webradio démocratique 24/7/365 pour encore quelques jours: utilise
+          <strong>INFLUENCER</strong> pour modifier la programmation en cours.
+        </p>
+      </div>
+    </div>
 
     <div class="menu-actions">
       <div class="menu-section">

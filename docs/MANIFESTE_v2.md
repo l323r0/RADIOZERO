@@ -53,7 +53,7 @@ _« La radio influencée par celles et ceux qui l'écoutent. »_
    - Bornes Essentia (fenêtre **4 mesures** adaptée au BPM + sonde 3s) : `rms_edge_in/out`, `onset_rate_in/out`, `centroid_in`, `centroid_out` + `outro_cue_sec` (mesurés juste avant chute durable `< -24 dBFS` via `FadeDetection`), `intro_calme` (booléen autorisant voice-over/ducking).
    - _Gestion d'erreur_ : fichier corrompu/illisible déplacé vers `/quarantine` et ignoré.
 4. **Qualification Humaine (Audition)** :
-   - Lecture auto de `5s` à `33%` de la durée (`ffplay -nodisp -autoexit`).
+   - Lecture auto de `20s` à `33%` de la durée (`ffplay -nodisp -autoexit`).
    - Saisie CLI Maître : `energie (1..5)`, `nationalite`, `scène`, `tags` (rejet temps réel si absent de `tags_ref`), `propose_par`.
 5. **Validation & Opération Atomique** :
    - Tableau récapitulatif CLI → validation `(O/n)`.
@@ -79,8 +79,9 @@ _« La radio influencée par celles et ceux qui l'écoutent. »_
 
 ### C. Maître (Back-office & Console Live)
 
-- Ingestion manuelle exclusive, validation DA (propositions YouTube et modération des créneaux dans `/admin`).
-- **Skip** (`T-0` avec tentative de FX disponible) : `/master/skip` protégé sur `/admin` ; `POST /api/v1/skip` ouvert au public uniquement lorsque le titre actif porte `typebeat` et (`rap` ou `freestyle`). Déclenchements manuels de FX/jingles désactivés en bêta.
+- Ingestion manuelle exclusive (via `scripts/laptop_ingest.sh` & `scripts/laptop_push_to_pi.sh`), validation DA (propositions YouTube et modération des créneaux dans `/admin`).
+- **Console `/admin` mobile-first & sécurisée** : isolée au LAN/Tailscale, authentifiée par `ADMIN_TOKEN` + cookie `HttpOnly` HMAC + rate-limiting Redis. Permet le monitoring live (Icecast, auditeurs, `α`, votes), la synchronisation à chaud de la `MatchMatrix` et la micro-curation du catalogue (tags cliquables, désactivation réversible).
+- **Skip** : `POST /api/v1/skip` ouvert au public uniquement lorsque le titre actif porte `typebeat` et (`rap` ou `freestyle`). Le bouton de skip immédiat et les déclenchements manuels de FX/jingles sont retirés de l'interface admin.
 
 ---
 
@@ -114,8 +115,9 @@ _« La radio influencée par celles et ceux qui l'écoutent. »_
 
 ### Modes d'Affichage
 
-- **Esthétique (Style Suisse / International Typographic Style)** : palette stricte à 3 couleurs optimisée 2700 K (`#000000` fond noir, `#F4E4C1` blanc chaud, `#E02418` rouge signal), fontes systèmes sans chargement réseau, angles droits sans arrondi et zéro emoji (`SKIP`, `LECTURE`, `PAUSE / EN DIRECT`).
-- **MODE FULL** : interface complète alignée à gauche sur grille orthogonale (barre haute avec `ECO`, `MENU` déployé juste dessous avec `PROPOSER UN SON ?` et `RESERVER UN CRENEAU ?` ; bandeau `Créneau dédié` si actif ; `TITRE ~ Key` si tonalité fiable ; 3 tags en ligne ; crédit `"PROPOSE PAR (Nom)"` si contributeur distinct ; **`VOTE(S) : tag xN`** jusqu'à 5 tags si des votes sont actifs ; `SKIP` conditionnel si `typebeat` + `rap`/`freestyle` ; bande `AGENDA` + `MON CRENEAU` ; drawers `HISTORIQUE` avec tags et `INFLUENCER`).
+- **Esthétique (Style Suisse / International Typographic Style × 8-bit)** : palette stricte à 3 couleurs optimisée 2700 K (`#000000` fond noir, `#F4E4C1` blanc chaud, `#E02418` rouge signal), polices auto-hébergées sans requête externe (`Space Grotesk` pour les titres et le logo `R0`, `IBM Plex Mono` pour l'interface, `Silkscreen` 8-bit pour les barres et boutons principaux), angles droits sans arrondi et zéro emoji (`SKIP`, `LECTURE`, `PAUSE / EN DIRECT`).
+- **PWA minimaliste (`R0`)** : `manifest.webmanifest`, Service Worker *audio-safe* (`sw.js`) et bulle d'invitation discrète déclenchée après le premier clic sur `LECTURE`.
+- **MODE FULL** : interface complète alignée à gauche sur grille orthogonale (barre haute avec `ECO`, `MENU` déployé juste dessous avec cartouche `R0`, `PROPOSER UN SON ?`, `RESERVER UN CRENEAU ?` et lien `CARTOGRAPHIE DU CATALOGUE →` vers `/carte` ; bandeau `Créneau dédié` si actif ; `TITRE ~ Key` si tonalité fiable ; barre de progression graphique Swiss Style sans texte à 8 variantes synchronisée sur `cue_out - cue_in` ; 3 tags en ligne ; crédit `"PROPOSE PAR (Nom)"` si contributeur distinct ; **`VOTE(S) : tag xN`** jusqu'à 5 tags si des votes sont actifs ; `SKIP` conditionnel si `typebeat` + `rap`/`freestyle` ; bande `AGENDA` + `MON CRENEAU` ; barre inférieure collante `HISTORIQUE` avec tags et `INFLUENCER`).
   - **Drawer `INFLUENCER`** : **tags illimités modifiables** (8 prioritaires stables basés sur le morceau et les tags connexes du catalogue + `+ TOUS LES TAGS`, expiration 10 min).
 - **MODE ECO** : mode minimal fermant tous les tiroirs ouverts et masquant `AGENDA` et la barre inférieure (switch `ECO` / `FULL` en haut à droite).
 

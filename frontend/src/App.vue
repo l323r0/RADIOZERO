@@ -5,7 +5,26 @@
 
     <main v-else-if="betaLocked" class="center-stage beta-gate">
       <div class="beta-title-row">
-        <img src="/icon.svg" alt="RADIO-ZERO" class="beta-logo" />
+        <svg
+          class="beta-logo"
+          viewBox="0 0 440 440"
+          role="img"
+          aria-label="RADIO-ZERO"
+        >
+          <rect width="440" height="440" fill="#000000" />
+          <rect x="6" y="6" width="428" height="428" fill="none" stroke="#F4E4C1" stroke-width="12" />
+          <text
+            x="220"
+            y="256"
+            text-anchor="middle"
+            fill="#F4E4C1"
+            font-family="Space Grotesk, Helvetica, Arial, sans-serif"
+            font-weight="700"
+            font-size="220"
+            letter-spacing="-8"
+          >R0</text>
+          <rect x="52" y="340" width="336" height="22" fill="#E02418" />
+        </svg>
         <h1 class="track-title">RADIO-ZERO</h1>
       </div>
       <form class="gate-form" @submit.prevent="submitBetaPassword()">

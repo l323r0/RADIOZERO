@@ -504,11 +504,7 @@ onBeforeUnmount(() => {
   border-radius: 0;
   background: #000000;
   color: #f4e4c1;
-  font-family:
-    ui-monospace,
-    "Cascadia Mono",
-    "DejaVu Sans Mono",
-    monospace;
+  font-family: var(--font-mono, "IBM Plex Mono", ui-monospace, monospace);
   font-variant-numeric: tabular-nums;
 }
 .admin-head {

@@ -199,13 +199,14 @@ def _build_html(payload: dict) -> str:
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Radio-Zero — Cartographie du Catalogue ({payload['stats']['total_tracks']} titres)</title>
+  <link rel="stylesheet" href="/fonts/fonts.css" />
   <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
   <style>
     * {{ box-sizing: border-box; }}
     html, body {{
       margin: 0; padding: 0; height: 100%; width: 100%;
       background: #000000; color: #f4e4c1;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       overflow: hidden;
     }}
     .layout {{

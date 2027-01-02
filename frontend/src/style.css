@@ -1,3 +1,9 @@
+:root {
+  --font-display: "Space Grotesk", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", monospace;
+  --font-pixel: "Silkscreen", "IBM Plex Mono", ui-monospace, monospace;
+}
+
 .app-shell {
   min-height: 100vh;
   min-height: 100dvh;
@@ -6,11 +12,7 @@
   justify-content: space-between;
   background: #000000;
   color: #f4e4c1;
-  font-family:
-    ui-monospace,
-    "Cascadia Mono",
-    "DejaVu Sans Mono",
-    monospace;
+  font-family: var(--font-mono);
   padding: 0;
   box-sizing: border-box;
   font-variant-numeric: tabular-nums;
@@ -73,9 +75,10 @@
   letter-spacing: 0.06em;
 }
 .brand {
-  font-weight: 800;
-  font-size: clamp(1rem, 2.2vw, 1.2rem);
-  letter-spacing: 0.16em;
+  font-family: var(--font-pixel);
+  font-weight: 700;
+  font-size: clamp(0.95rem, 2.2vw, 1.15rem);
+  letter-spacing: 0.14em;
   padding: 0.9rem clamp(0.85rem, 3vw, 1.5rem);
   display: flex;
   align-items: center;
@@ -102,6 +105,11 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
+.pill,
+.drawer-btn,
+.play-btn {
+  font-family: var(--font-pixel);
+}
 .pill.active,
 .drawer-btn.active {
   background: #f4e4c1;
@@ -126,8 +134,9 @@
   padding: clamp(1.5rem, 4.5vw, 3.25rem) clamp(1rem, 4vw, 2.5rem);
 }
 .creneau-banner {
+  font-family: var(--font-pixel);
   display: inline-block;
-  font-size: clamp(0.88rem, 2vw, 1rem);
+  font-size: clamp(0.84rem, 1.9vw, 0.96rem);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -137,14 +146,9 @@
   margin: 0 0 1.25rem;
 }
 .track-title {
-  font-family:
-    system-ui,
-    -apple-system,
-    "Helvetica Neue",
-    Arial,
-    sans-serif;
+  font-family: var(--font-display);
   font-size: clamp(2.25rem, 6.8vw, 5.4rem);
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: -0.03em;
   margin: 0;
   line-height: 0.98;
@@ -160,12 +164,7 @@
   white-space: nowrap;
 }
 .track-artist {
-  font-family:
-    system-ui,
-    -apple-system,
-    "Helvetica Neue",
-    Arial,
-    sans-serif;
+  font-family: var(--font-display);
   font-size: clamp(1.25rem, 2.8vw, 1.95rem);
   font-weight: 600;
   color: #f4e4c1;

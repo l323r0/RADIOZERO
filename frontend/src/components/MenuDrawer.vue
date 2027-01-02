@@ -24,8 +24,8 @@
           y="256"
           text-anchor="middle"
           fill="#F4E4C1"
-          font-family="Helvetica, Arial, sans-serif"
-          font-weight="800"
+          font-family="Space Grotesk, Helvetica, Arial, sans-serif"
+          font-weight="700"
           font-size="220"
           letter-spacing="-8"
         >R0</text>

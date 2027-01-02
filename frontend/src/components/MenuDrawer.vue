@@ -185,16 +185,6 @@
           </p>
         </div>
       </div>
-
-      <div class="menu-section">
-        <a
-          href="/carte"
-          class="cloud-tag menu-action-btn"
-          style="display: block; text-decoration: none; text-align: center;"
-        >
-          CARTOGRAPHIE DU CATALOGUE &rarr;
-        </a>
-      </div>
     </div>
   </section>
 </template>

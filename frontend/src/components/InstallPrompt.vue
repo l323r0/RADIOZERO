@@ -37,7 +37,14 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+
+const props = defineProps({
+  hasStartedPlayback: {
+    type: Boolean,
+    default: false,
+  },
+});
 
 const STORAGE_KEY = "r0_install_dismissed";
 
@@ -104,7 +111,7 @@ function handleBeforeInstallPrompt(e) {
   if (isStandalone() || isDismissed()) return;
   deferredPrompt = e;
   mode.value = "native";
-  scheduleShow();
+  scheduleShow(props.hasStartedPlayback ? 1200 : 15000);
 }
 
 function handleAppInstalled() {
@@ -112,14 +119,23 @@ function handleAppInstalled() {
   dismiss();
 }
 
-function scheduleShow() {
+function scheduleShow(delayMs = 15000) {
   if (showTimer !== null) clearTimeout(showTimer);
   showTimer = window.setTimeout(() => {
     if (!isStandalone() && !isDismissed() && mode.value) {
       visible.value = true;
     }
-  }, 2500);
+  }, delayMs);
 }
+
+watch(
+  () => props.hasStartedPlayback,
+  (started) => {
+    if (started && mode.value && !isStandalone() && !isDismissed()) {
+      scheduleShow(1200);
+    }
+  }
+);
 
 onMounted(() => {
   if (isStandalone() || isDismissed()) return;
@@ -127,7 +143,7 @@ onMounted(() => {
   window.addEventListener("appinstalled", handleAppInstalled);
   if (isIosMobile()) {
     mode.value = "ios";
-    scheduleShow();
+    scheduleShow(props.hasStartedPlayback ? 1200 : 15000);
   }
 });
 

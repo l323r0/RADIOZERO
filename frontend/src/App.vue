@@ -170,7 +170,10 @@
         @toggle-show-all="showAllTags = !showAllTags"
       />
 
-      <InstallPrompt v-if="!activeDrawer" />
+      <InstallPrompt
+        v-if="!activeDrawer"
+        :has-started-playback="hasStartedPlayback"
+      />
     </template>
 
     <audio
@@ -188,7 +191,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AdminConsole from "./components/AdminConsole.vue";
 import HistoryDrawer from "./components/HistoryDrawer.vue";
 import InfluenceDrawer from "./components/InfluenceDrawer.vue";
@@ -214,6 +217,7 @@ const betaPassword = ref("");
 const betaError = ref("");
 const isEco = ref(false);
 const activeDrawer = ref(null);
+const hasStartedPlayback = ref(false);
 
 const currentTrack = ref(null);
 const serverTime = ref("");
@@ -695,6 +699,20 @@ async function initBetaGate() {
   betaChecked.value = true;
   startRadioLoop();
 }
+
+watch(isPlaying, (playing) => {
+  if (playing) hasStartedPlayback.value = true;
+});
+
+watch(activeDrawer, async (val) => {
+  if (!val) return;
+  await nextTick();
+  const target =
+    val === "menu"
+      ? document.getElementById("menu-panel")
+      : document.querySelector(".drawer:not(#menu-panel)");
+  target?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+});
 
 onMounted(() => {
   if (isAdminRoute || reservationToken) return;

@@ -242,6 +242,7 @@ function syncLogoSize() {
 
 onMounted(() => {
   syncLogoSize();
+  document.fonts?.ready?.then(syncLogoSize);
   if (typeof ResizeObserver !== "undefined" && brandCopyRef.value) {
     brandResizeObserver = new ResizeObserver(syncLogoSize);
     brandResizeObserver.observe(brandCopyRef.value);

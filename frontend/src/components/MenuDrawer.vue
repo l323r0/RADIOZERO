@@ -11,7 +11,26 @@
           <strong>INFLUENCER</strong> pour modifier la programmation en cours.
         </p>
       </div>
-      <img src="/icon.svg" alt="RADIO-ZERO" class="menu-logo" />
+      <svg
+        class="menu-logo"
+        viewBox="0 0 440 440"
+        role="img"
+        aria-label="RADIO-ZERO"
+      >
+        <rect width="440" height="440" fill="#000000" />
+        <rect x="6" y="6" width="428" height="428" fill="none" stroke="#F4E4C1" stroke-width="12" />
+        <text
+          x="220"
+          y="256"
+          text-anchor="middle"
+          fill="#F4E4C1"
+          font-family="Helvetica, Arial, sans-serif"
+          font-weight="800"
+          font-size="220"
+          letter-spacing="-8"
+        >R0</text>
+        <rect x="52" y="340" width="336" height="22" fill="#E02418" />
+      </svg>
     </div>
 
     <div class="menu-actions">

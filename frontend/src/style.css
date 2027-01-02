@@ -575,54 +575,7 @@
   transform: scaleX(var(--bf, 0));
 }
 
-/* 2 & 3: Cadran sectoriel & Anneaux concentriques */
-.tp-dial-row {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-.tp-pie {
-  flex-shrink: 0;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  border: 1.5px solid #f4e4c1;
-  background: conic-gradient(#e02418 calc(var(--p, 0) * 100%), transparent 0);
-}
-.tp-rule {
-  position: relative;
-  flex: 1;
-  height: 1px;
-  background: rgba(244, 228, 193, 0.28);
-}
-.tp-rule-fill {
-  position: absolute;
-  inset: 0;
-  background: #f4e4c1;
-  transform-origin: left center;
-  transform: scaleX(var(--p, 0));
-}
-.tp-rings {
-  flex-shrink: 0;
-  width: 26px;
-  height: 26px;
-  transform: rotate(-90deg);
-}
-.tp-ring-bg {
-  fill: none;
-  stroke: rgba(244, 228, 193, 0.25);
-  stroke-width: 1.5;
-}
-.tp-ring-fg {
-  fill: none;
-  stroke: #f4e4c1;
-  stroke-width: 1.75;
-}
-.tp-ring-core {
-  fill: #e02418;
-}
-
-/* 4: Barre oblique 45° */
+/* 2: Barre oblique 45° */
 .tp-oblique {
   position: relative;
   height: 10px;
@@ -636,26 +589,7 @@
   clip-path: polygon(0 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
 }
 
-/* 5: Escalier typographique */
-.tp-stairs {
-  display: grid;
-  grid-template-columns: repeat(24, 1fr);
-  align-items: end;
-  gap: 4px;
-  height: 16px;
-}
-.tp-stair {
-  background: rgba(244, 228, 193, 0.24);
-  transition: background-color 0.15s linear;
-}
-.tp-stair.active {
-  background: #f4e4c1;
-}
-.track-progress.is-eco .tp-stair {
-  transition: none;
-}
-
-/* 6: Trame de points (Dot Matrix) */
+/* 3: Trame de points (Dot Matrix) */
 .tp-dots {
   display: flex;
   justify-content: space-between;

@@ -33,47 +33,13 @@
       ></span>
     </div>
 
-    <!-- 2: Cadran sectoriel (Pie CSS) -->
-    <div v-else-if="variant === 2" class="tp-dial-row" aria-hidden="true">
-      <span class="tp-pie"></span>
-      <span class="tp-rule"><span class="tp-rule-fill"></span></span>
-    </div>
-
-    <!-- 3: Anneaux concentriques (Max Bill SVG) -->
-    <div v-else-if="variant === 3" class="tp-dial-row" aria-hidden="true">
-      <svg class="tp-rings" viewBox="0 0 28 28">
-        <circle cx="14" cy="14" r="11.5" class="tp-ring-bg" />
-        <circle
-          cx="14"
-          cy="14"
-          r="11.5"
-          class="tp-ring-fg"
-          :stroke-dasharray="ringCircumference"
-          :stroke-dashoffset="ringDashOffset"
-        />
-        <circle cx="14" cy="14" :r="(1.8 + progress * 5.2).toFixed(2)" class="tp-ring-core" />
-      </svg>
-      <span class="tp-rule"><span class="tp-rule-fill"></span></span>
-    </div>
-
-    <!-- 4: Barre oblique 45° -->
-    <div v-else-if="variant === 4" class="tp-oblique" aria-hidden="true">
+    <!-- 2: Barre oblique 45° -->
+    <div v-else-if="variant === 2" class="tp-oblique" aria-hidden="true">
       <div class="tp-oblique-fill"></div>
     </div>
 
-    <!-- 5: Escalier typographique (24 colonnes pleine largeur) -->
-    <div v-else-if="variant === 5" class="tp-stairs" aria-hidden="true">
-      <span
-        v-for="(h, idx) in stairHeights"
-        :key="idx"
-        class="tp-stair"
-        :class="{ active: progress >= (idx + 0.5) / stairHeights.length }"
-        :style="{ height: `${h}%` }"
-      ></span>
-    </div>
-
-    <!-- 6: Trame de points (Dot Matrix 32 unités) -->
-    <div v-else-if="variant === 6" class="tp-dots" aria-hidden="true">
+    <!-- 3: Trame de points (Dot Matrix 32 unités) -->
+    <div v-else-if="variant === 3" class="tp-dots" aria-hidden="true">
       <span
         v-for="idx in 32"
         :key="idx"
@@ -85,7 +51,7 @@
       ></span>
     </div>
 
-    <!-- 7: Curseur typographique inversé -->
+    <!-- 4: Curseur typographique inversé -->
     <div v-else class="tp-inverted" aria-hidden="true">
       <div class="tp-inverted-line"></div>
       <div class="tp-inverted-slider"></div>
@@ -102,12 +68,6 @@ const props = defineProps({
   isEco: { type: Boolean, default: false },
 });
 
-const stairHeights = [
-  24, 32, 42, 52, 64, 76, 88, 100, 100, 88, 76, 64,
-  52, 42, 32, 24, 34, 48, 66, 84, 100, 78, 56, 34,
-];
-const ringCircumference = 2 * Math.PI * 11.5;
-
 const nowMs = ref(Date.now());
 const clockOffsetMs = ref(0);
 let timerId = null;
@@ -120,7 +80,7 @@ const hasTiming = computed(() => {
 const variant = computed(() => {
   const id = Number(props.track?.id || 0);
   // Mélange déterministe simple pour varier les formes entre IDs consécutifs
-  return Math.abs((id * 2654435761) >>> 0) % 8;
+  return Math.abs((id * 2654435761) >>> 0) % 5;
 });
 
 const progress = computed(() => {
@@ -140,10 +100,6 @@ const elapsedLabel = computed(() => {
 });
 
 const durationLabel = computed(() => formatSeconds(Number(props.track?.duration || 0)));
-
-const ringDashOffset = computed(() =>
-  (ringCircumference * (1 - progress.value)).toFixed(2)
-);
 
 function blockFill(index, total) {
   const start = index / total;

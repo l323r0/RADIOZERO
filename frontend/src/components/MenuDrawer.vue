@@ -195,12 +195,39 @@
           CARTOGRAPHIE DU CATALOGUE &rarr;
         </a>
       </div>
+
+      <div v-if="!isInstalled" class="menu-section">
+        <button
+          type="button"
+          class="cloud-tag menu-action-btn"
+          :class="{ active: activeMenuPanel === 'install' }"
+          :aria-expanded="activeMenuPanel === 'install'"
+          @click="handleMenuInstallClick"
+        >
+          AJOUTER A L'ECRAN D'ACCUEIL
+        </button>
+
+        <div v-if="activeMenuPanel === 'install'" class="menu-subpanel">
+          <p class="menu-text">
+            <template v-if="installMode === 'ios'">
+              Appuie sur <strong>Partager &#9109;</strong> dans Safari puis sur
+              <strong>&laquo; Sur l'écran d'accueil &raquo;</strong>.
+            </template>
+            <template v-else>
+              Ouvre le menu de ton navigateur puis sélectionne
+              <strong>&laquo; Installer l'application &raquo;</strong> ou
+              <strong>&laquo; Ajouter à l'écran d'accueil &raquo;</strong>.
+            </template>
+          </p>
+        </div>
+      </div>
     </div>
   </section>
 </template>
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { usePwaInstall } from "../composables/usePwaInstall.js";
 
 const props = defineProps({
   apiBase: {
@@ -228,6 +255,21 @@ const props = defineProps({
 const emit = defineEmits(["reservation-saved", "refresh-upcoming"]);
 
 const activeMenuPanel = ref(null);
+const {
+  deferredPrompt,
+  installMode,
+  isInstalled,
+  triggerNativeInstall,
+} = usePwaInstall();
+
+async function handleMenuInstallClick() {
+  if (deferredPrompt.value) {
+    await triggerNativeInstall();
+    activeMenuPanel.value = null;
+    return;
+  }
+  activeMenuPanel.value = activeMenuPanel.value === "install" ? null : "install";
+}
 const brandCopyRef = ref(null);
 const logoSize = ref(0);
 let brandResizeObserver = null;
